@@ -1,0 +1,47 @@
+<?xml version='1.0' encoding='utf-8'?>
+<GameData>
+  <LocalizedText>
+    <Row Tag="LOC_RN_MOD_NAME" Language="zh_Hans_CN">
+      <Text>线河通航</Text>
+    </Row>
+    <Row Tag="LOC_RN_MOD_TEASER" Language="zh_Hans_CN">
+      <Text>让合格舰船沿原版河流航行。</Text>
+    </Row>
+    <Row Tag="LOC_RN_MOD_DESCRIPTION" Language="zh_Hans_CN">
+      <Text>舰船可按河段水深与有效航宽通航。支持河上移动、战斗与存档。</Text>
+    </Row>
+    <Row Tag="LOC_RN_NAV_UNIT_REQUIREMENT" Language="zh_Hans_CN">
+      <Text>深度：D{1_Grade}（{2_Metres}米）[NEWLINE]宽度：{3_Width}米</Text>
+    </Row>
+    <Row Tag="LOC_RN_NAV_EXEMPT" Language="zh_Hans_CN">
+      <Text>深度：豁免[NEWLINE]宽度：豁免</Text>
+    </Row>
+    <Row Tag="LOC_RN_MOD_NAME" Language="en_US">
+      <Text>River Edge Navigation</Text>
+    </Row>
+    <Row Tag="LOC_RN_MOD_TEASER" Language="en_US">
+      <Text>Navigate the original rivers with eligible ships.</Text>
+    </Row>
+    <Row Tag="LOC_RN_MOD_DESCRIPTION" Language="en_US">
+      <Text>Ships navigate rivers according to each edge’s depth and effective width. Supports river movement, combat, and saved games.</Text>
+    </Row>
+    <Row Tag="LOC_RN_NAV_UNIT_REQUIREMENT" Language="en_US">
+      <Text>Depth: D{1_Grade} ({2_Metres} m)[NEWLINE]Width: {3_Width} m</Text>
+    </Row>
+    <Row Tag="LOC_RN_NAV_EXEMPT" Language="en_US">
+      <Text>Depth: Exempt[NEWLINE]Width: Exempt</Text>
+    </Row>
+    <Row Tag="LOC_RN_AQ_SPENT" Language="zh_Hans_CN">
+      <Text>已消耗攻击次数</Text>
+    </Row>
+    <Row Tag="LOC_RN_AQ_SPENT_DESCRIPTION" Language="zh_Hans_CN">
+      <Text>本回合可用攻击次数减少。</Text>
+    </Row>
+    <Row Tag="LOC_RN_AQ_SPENT" Language="en_US">
+      <Text>Attack spent</Text>
+    </Row>
+    <Row Tag="LOC_RN_AQ_SPENT_DESCRIPTION" Language="en_US">
+      <Text>Reduces the available attacks this turn.</Text>
+    </Row>
+  </LocalizedText>
+</GameData>
