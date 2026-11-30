@@ -1,0 +1,161 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Mod id="d8b38cb9-9e24-4a7a-b5e4-fbf509d063ad" version="64">
+  <Properties>
+    <Name>LOC_RN_MOD_NAME</Name>
+    <Teaser>LOC_RN_MOD_TEASER</Teaser>
+    <Description>LOC_RN_MOD_DESCRIPTION</Description>
+    <Authors>rcfan / Codex</Authors>
+    <CompatibleVersions>2.0</CompatibleVersions>
+    <AffectsSavedGames>1</AffectsSavedGames>
+  </Properties>
+  <Dependencies>
+    <Mod id="4873eb62-8ccc-4574-b784-dda455e74e68" title="LOC_EXPANSION2_MOD_TITLE" />
+  </Dependencies>
+  <ActionCriteria>
+    <Criteria id="GatheringStorm">
+      <RuleSetInUse>RULESET_EXPANSION_2</RuleSetInUse>
+    </Criteria>
+  </ActionCriteria>
+  <FrontEndActions>
+    <UpdateDatabase id="RN_AutoLoadGameCore">
+      <Properties>
+        <LoadOrder>10</LoadOrder>
+      </Properties>
+      <File>Config/NativeAutoLoad.sql</File>
+    </UpdateDatabase>
+    <UpdateText id="RN_FrontEndText">
+      <File>Text/RiverNavigation.xml</File>
+    </UpdateText>
+  </FrontEndActions>
+  <InGameActions>
+    <UpdateDatabase id="RN_E2QuotaData" criteria="GatheringStorm">
+      <Properties>
+        <LoadOrder>1100</LoadOrder>
+      </Properties>
+      <File>Data/AttackQuota.sql</File>
+    </UpdateDatabase>
+    <UpdateDatabase id="RN_NavalQuotaTags" criteria="GatheringStorm">
+      <Properties>
+        <LoadOrder>1200</LoadOrder>
+      </Properties>
+      <File>Data/NavalQuotaTags.sql</File>
+    </UpdateDatabase>
+    <AddGameplayScripts id="RN_E2Gameplay" criteria="GatheringStorm">
+      <File>Gameplay/RN_E2.lua</File>
+    </AddGameplayScripts>
+    <AddUserInterfaces id="RN_E2UI" criteria="GatheringStorm">
+      <Properties>
+        <Context>InGame</Context>
+      </Properties>
+      <File>UI/RN_E2.xml</File>
+    </AddUserInterfaces>
+    <UpdateDatabase id="RN_FormalRequirements" criteria="GatheringStorm">
+      <Properties>
+        <LoadOrder>1000</LoadOrder>
+      </Properties>
+      <File>Data/NavalRequirements.sql</File>
+    </UpdateDatabase>
+    <UpdateText id="RN_GameText" criteria="GatheringStorm">
+      <File>Text/RiverNavigation.xml</File>
+    </UpdateText>
+    <ImportFiles id="RN_SharedFiles" criteria="GatheringStorm">
+      <File>Shared/RN_E2Rules.lua</File>
+      <File>Shared/RN_FleetState.lua</File>
+      <File>Shared/RN_VertexSight.lua</File>
+      <File>Shared/RN_RiverGraph.lua</File>
+      <File>UI/RN_NavigationText.lua</File>
+      <File>Shared/RN_RiverData.lua</File>
+    </ImportFiles>
+    <AddGameplayScripts id="RN_OrdinaryRiverData" criteria="GatheringStorm">
+      <File>Gameplay/RN_OrdinaryRiverData.lua</File>
+    </AddGameplayScripts>
+    <ReplaceUIScript id="RN_UnitRequirements" criteria="GatheringStorm">
+      <Properties>
+        <LoadOrder>1100</LoadOrder>
+        <LuaContext>UnitPanel</LuaContext>
+        <LuaReplace>UI/RN_UnitPanel.lua</LuaReplace>
+      </Properties>
+    </ReplaceUIScript>
+    <UpdateArt id="RN_RouteArt" criteria="GatheringStorm">
+      <File>RNRouteSample.dep</File>
+    </UpdateArt>
+    <ImportFiles id="RN_OriginalRouteTextures" criteria="GatheringStorm">
+      <File>Assets/RouteOriginal/RN_Original_MovePath_Valid_Square.dds</File>
+      <File>Assets/RouteOriginal/RN_Original_MovePath_FOW_Square.dds</File>
+      <File>Assets/RouteOriginal/RN_Original_MovePath_Shadow_Square.dds</File>
+      <File>Assets/RouteOriginal/RN_Original_MovePip_Invalid.dds</File>
+    </ImportFiles>
+    <ReplaceUIScript id="RN_WorldInput" criteria="GatheringStorm">
+      <Properties>
+        <LoadOrder>1200</LoadOrder>
+        <LuaContext>WorldInput</LuaContext>
+        <LuaReplace>UI/RN_WorldInput.lua</LuaReplace>
+      </Properties>
+    </ReplaceUIScript>
+    <ReplaceUIScript id="RN_CombatUnitFlags" criteria="GatheringStorm">
+      <Properties>
+        <LoadOrder>1300</LoadOrder>
+        <LuaContext>UnitFlagManager</LuaContext>
+        <LuaReplace>UI/RN_UnitFlagManager.lua</LuaReplace>
+      </Properties>
+    </ReplaceUIScript>
+    <ReplaceUIScript id="RN_CombatCityBanner" criteria="GatheringStorm">
+      <Properties>
+        <LoadOrder>1300</LoadOrder>
+        <LuaContext>CityBannerManager</LuaContext>
+        <LuaReplace>UI/RN_CityBanner.lua</LuaReplace>
+      </Properties>
+    </ReplaceUIScript>
+    <ReplaceUIScript id="RN_RiverReadyActionPanel" criteria="GatheringStorm">
+      <Properties>
+        <LoadOrder>1300</LoadOrder>
+        <LuaContext>ActionPanel</LuaContext>
+        <LuaReplace>UI/RN_ActionPanel.lua</LuaReplace>
+      </Properties>
+    </ReplaceUIScript>
+    <ReplaceUIScript id="RN_PlotToolTip" criteria="GatheringStorm">
+      <Properties>
+        <LoadOrder>1200</LoadOrder>
+        <LuaContext>PlotToolTip</LuaContext>
+        <LuaReplace>UI/RN_PlotToolTip.lua</LuaReplace>
+      </Properties>
+    </ReplaceUIScript>
+    <ImportFiles id="RN_RoutePreviewFiles" criteria="GatheringStorm">
+      <File>UI/RN_RoutePreview.lua</File>
+      <File>UI/RN_CombatInput.lua</File>
+    </ImportFiles>
+  </InGameActions>
+  <Files>
+    <File>Config/NativeAutoLoad.sql</File>
+    <File>Binaries/Win64/GameCore_XP2_RiverNavigation_FinalRelease.dll</File>
+    <File>UI/RN_ActionPanel.lua</File>
+    <File>UI/RN_CombatInput.lua</File>
+    <File>UI/RN_UnitFlagManager.lua</File>
+    <File>UI/RN_CityBanner.lua</File>
+    <File>Data/NavalQuotaTags.sql</File>
+    <File>Shared/RN_E2Rules.lua</File>
+    <File>Shared/RN_FleetState.lua</File>
+    <File>Shared/RN_VertexSight.lua</File>
+    <File>Gameplay/RN_E2.lua</File>
+    <File>UI/RN_E2.lua</File>
+    <File>UI/RN_E2.xml</File>
+    <File>Data/NavalRequirements.sql</File>
+    <File>Shared/RN_RiverGraph.lua</File>
+    <File>UI/RN_NavigationText.lua</File>
+    <File>UI/RN_UnitPanel.lua</File>
+    <File>Text/RiverNavigation.xml</File>
+    <File>Data/AttackQuota.sql</File>
+    <File>RNRouteSample.dep</File>
+    <File>ArtDefs/Overlay.artdef</File>
+    <File>ArtDefs/Lenses.artdef</File>
+    <File>Assets/RouteOriginal/RN_Original_MovePath_Valid_Square.dds</File>
+    <File>Assets/RouteOriginal/RN_Original_MovePath_FOW_Square.dds</File>
+    <File>Assets/RouteOriginal/RN_Original_MovePath_Shadow_Square.dds</File>
+    <File>Assets/RouteOriginal/RN_Original_MovePip_Invalid.dds</File>
+    <File>UI/RN_RoutePreview.lua</File>
+    <File>UI/RN_WorldInput.lua</File>
+    <File>UI/RN_PlotToolTip.lua</File>
+    <File>Shared/RN_RiverData.lua</File>
+    <File>Gameplay/RN_OrdinaryRiverData.lua</File>
+  </Files>
+</Mod>
