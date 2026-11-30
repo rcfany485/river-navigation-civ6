@@ -20,4 +20,4 @@
 
 ## 第三方许可
 
-工坊版的原生桥接使用 MinHook，版权声明与条款见 [LICENSE-Minhook.txt](LICENSE-Minhook.txt)。这份许可证适用于 MinHook 及其所含组件。项目自身源码的授权条款以作者另行添加的项目许可证为准。
+工坊版的原生桥接使用 MinHook，版权声明与条款见 [LICENSE-Minhook.txt](LICENSE-Minhook.txt)。这份许可证适用于 MinHook 及其所含组件。线河通航的原创代码采用 PolyForm Noncommercial 1.0.0，允许非商业使用、修改和分享。
