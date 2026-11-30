@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Context>
+  <Container ID="SampleLines" Anchor="L,T" Hidden="1" ConsumeMouse="0">
+    <Image ID="RouteBlockedPoint" Anchor="L,T" Size="32,32" StretchMode="Fill" NormalizedQuad="1" Sampler="Linear" Texture="RN_Original_MovePip_Invalid.dds" ConsumeMouse="0" Hidden="1"/>
+  </Container>
+  <Container ID="Markers"/>
+  <Container ID="CombatMarkers" ConsumeMouse="0"/>
+  <Grid ID="CombatPreview" Anchor="R,B" Offset="174,175" Size="330,210" Texture="SelectionPanel_WoodBacking" SliceCorner="85,47" Hidden="1" ConsumeMouse="0">
+    <Label ID="CombatTitle" Anchor="L,T" Offset="18,12" Style="UnitPanelHeader" WrapWidth="292"/>
+    <Label ID="CombatDetails" Anchor="L,T" Offset="18,42" Style="FontNormal16" WrapWidth="292"/>
+  </Grid>
+  <Grid ID="CombatChoices" Anchor="R,B" Offset="174,390" Size="330,110" Texture="SelectionPanel_WoodBacking" SliceCorner="85,47" Hidden="1">
+    <Stack ID="CombatChoiceStack" Anchor="C,C" StackGrowth="Bottom" Padding="5"/>
+  </Grid>
+  <Instance Name="CombatChoice">
+    <GridButton ID="Button" Size="300,30" Style="MainButton"/>
+  </Instance>
+  <Instance Name="CombatTarget">
+    <WorldAnchor ID="Anchor" Size="2,2" ConsumeMouse="0">
+      <Image ID="Icon" Anchor="C,C" Size="32,32" IconSize="32" ConsumeMouse="0"/>
+    </WorldAnchor>
+  </Instance>
+  <Instance Name="SampleDash">
+    <Container ID="Root" Anchor="L,T" Size="1,1" ConsumeMouse="0">
+      <Image ID="Shadow" Anchor="C,C" Size="64,64" StretchMode="Fill" NormalizedQuad="1" Sampler="Linear" Texture="RN_Original_MovePath_Shadow_Square.dds" ConsumeMouse="0"/>
+      <Image ID="Dash" Anchor="C,C" Size="64,64" StretchMode="Fill" NormalizedQuad="1" Sampler="Linear" Texture="RN_Original_MovePath_Valid_Square.dds"/>
+    </Container>
+  </Instance>
+  <Instance Name="E2Sea">
+    <WorldAnchor ID="Anchor" Size="2,2" Hidden="1">
+      <Button ID="Hit" Anchor="C,C" Size="64,44" ConsumeMouseButton="1">
+        <Box Anchor="C,C" Size="64,44" Color="0,0,0,0"/>
+      </Button>
+    </WorldAnchor>
+  </Instance>
+  <Instance Name="E2Vertex">
+    <WorldAnchor ID="Anchor" Size="2,2">
+      <Button ID="Hit" Anchor="C,C" Size="44,20" ConsumeMouseButton="1">
+        <Box Anchor="C,C" Size="44,20" Color="0,0,0,0"/>
+      </Button>
+    </WorldAnchor>
+  </Instance>
+  <Instance Name="E2Ship">
+    <ZoomAnchor ID="Anchor" Size="2,2" ZoomOffsetNear="0,0,0" ZoomOffsetFar="0,0,0">
+      <Button ID="Hit" Anchor="C,C" Size="52,52" ConsumeMouseButton="1">
+        <Image ID="HealthBarBG" Anchor="C,C" Size="64,64" Hidden="1" TextureOffset="64,0" Texture="UnitFlagNaval_Combo">
+          <Image ID="HealthBarBacking" Size="11,32" Anchor="C,C" Offset="-25,0" Direction="Up" Speed="1" Texture="UnitFlag_MeterBG.dds" ConsumeMouse="0"/>
+          <TextureBar ID="HealthBar" Size="11,32" Anchor="C,C" Offset="-25,0" Direction="Up" Speed="1" Texture="UnitFlag_MeterFill.dds"/>
+        </Image>
+        <Image ID="FlagBase" Anchor="C,C" Size="64,64" Texture="UnitFlagNaval_Combo"/>
+        <Image ID="Selected" Anchor="C,C" Size="64,64" Texture="UnitFlagNaval_Combo" TextureOffset="0,64" Hidden="1"/>
+        <Image ID="UnitIcon" Anchor="C,C" Size="32,32" IconSize="32"/>
+      </Button>
+    </ZoomAnchor>
+  </Instance>
+</Context>
