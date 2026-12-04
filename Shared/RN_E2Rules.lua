@@ -8,7 +8,7 @@ local mapScript = MapConfiguration.GetValue("MAP_SCRIPT")
 R.Ordinary = mapScript ~= "RiverNavigation_E2Lab.lua"
     and mapScript ~= "RiverNavigation_EdgeLab.lua" and mapScript ~= "RiverNavigation_AttackQuotaLab.lua"
 R.NavigationEnabled = R.Ordinary
-R.EntryCost, R.ExitCost, R.EdgeCost = 0, 1, 1
+R.EdgeCost = 1
 local requirements, depths = {}, {}
 for row in GameInfo.RN_P1Parameters() do requirements[row.UnitType] = row end
 for row in GameInfo.RN_DepthLevels() do depths[row.DepthGrade] = row.DepthM end
@@ -187,8 +187,7 @@ function R.Path(graph, from, to, unitType, edgeFilter)
     return nil, filtered or denied or "目标顶点不可达"
 end
 
--- One ordered path and one complete budget check for UI and gameplay. The
--- zero-cost sea/mouth connection is not a river edge. Exit keeps its +1 fee.
+-- One ordered path and one complete budget check for UI and gameplay.
 function R.Plan(graph, from, to, unitType, moves, conversionCost, edgeFilter)
     from, to = RN_RiverGraph.VertexID(from), RN_RiverGraph.VertexID(to)
     local path, reason = R.Path(graph, from, to, unitType, edgeFilter)
@@ -210,11 +209,11 @@ function R.Mouths(get)
     return mouth ~= nil and {[mouth]=sea} or {}
 end
 
-function R.MovementSight(graph, plan, unitType)
+function R.MovementSight(graph, plan, unitType, sight)
     if R.Ordinary and UnitManager.RN_QueryNativeSight==nil and ExposedMembers.RN_SightQuery==nil then
         return false,"原生视线扩展未加载"
     end
-    local sight=GameInfo.Units[unitType].BaseSightRange
+    sight=sight or GameInfo.Units[unitType].BaseSightRange
     for _,id in ipairs(plan.vertices) do
         local covered,reason=R.RiverSight(graph.vertices[id],sight)
         if covered==nil then return false,reason end
@@ -225,6 +224,7 @@ end
 -- Several mouths may bind the same sea hex. Compare complete known routes,
 -- with a stable tie-break, before publishing the chosen connection.
 function R.MouthPlan(graph, mouths, sea, vertex, unitType, moves, exiting, edgeFilter)
+    local riverVertex=RN_RiverGraph.VertexID(vertex)
     local ids = {}
     for id,bound in pairs(mouths) do
         if bound == sea then ids[#ids+1] = RN_RiverGraph.VertexID(id) end
@@ -232,10 +232,11 @@ function R.MouthPlan(graph, mouths, sea, vertex, unitType, moves, exiting, edgeF
     table.sort(ids)
     local best,geometry,reason
     for _,mouth in ipairs(ids) do
-        local from,to = mouth,vertex
-        if exiting then from,to = vertex,mouth end
-        local plan,denial,short = R.Plan(graph,from,to,unitType,moves,
-            exiting and R.ExitCost or R.EntryCost,edgeFilter)
+        local from,to = mouth,riverVertex
+        if exiting then from,to = riverVertex,mouth end
+        -- Exiting from the mouth itself still spends one move.
+        local transferCost = exiting and from==to and R.EdgeCost or 0
+        local plan,denial,short = R.Plan(graph,from,to,unitType,moves,transferCost,edgeFilter)
         local route = plan or short
         if route ~= nil then
             route.mouth,route.sea = mouth,sea
@@ -368,16 +369,64 @@ function R.ExitTypeReady(system,unitType)
 end
 
 function R.CombatFormation(unitType,formation)
-    return formation==MilitaryFormationTypes.STANDARD_FORMATION or (R.Ordinary and unitType=="UNIT_FRIGATE"
+    return formation==MilitaryFormationTypes.STANDARD_FORMATION or (R.Ordinary
+        and R.EntryType(unitType) and R.Requirement(unitType)~=nil
         and (formation==MilitaryFormationTypes.CORPS_FORMATION or formation==MilitaryFormationTypes.ARMY_FORMATION))
 end
 
-local frigatePromotions={
-    PROMOTION_BOMBARDMENT=true, PROMOTION_ROLLING_BARRAGE=true, PROMOTION_LINE_OF_BATTLE=true,
-    PROMOTION_PREPARATORY_FIRE=true, PROMOTION_PROXIMITY_FUSES=true, PROMOTION_COINCIDENCE_RANGEFINDING=true,
+local navalPromotionClasses={
+    PROMOTION_CLASS_NAVAL_MELEE=true, PROMOTION_CLASS_NAVAL_RANGED=true,
+    PROMOTION_CLASS_NAVAL_RAIDER=true, PROMOTION_CLASS_NAVAL_CARRIER=true,
 }
 local function SupportedPromotion(unitType,row)
-    return R.Ordinary and unitType=="UNIT_FRIGATE" and frigatePromotions[row.UnitPromotionType]==true
+    local unit=GameInfo.Units[unitType]
+    return R.Ordinary and R.EntryType(unitType) and unit~=nil and navalPromotionClasses[unit.PromotionClass]
+        and row.PromotionClass==unit.PromotionClass
+end
+
+local modifierArguments
+local function ModifierArgument(modifier,name)
+    if not modifierArguments then
+        modifierArguments={}
+        for argument in GameInfo.ModifierArguments() do
+            local key=argument.ModifierId
+            modifierArguments[key]=modifierArguments[key] or {}
+            modifierArguments[key][argument.Name]=argument.Value
+        end
+    end
+    return modifierArguments[modifier] and modifierArguments[modifier][name]
+end
+local function PromotionAmount(modifier) return tonumber(ModifierArgument(modifier,"Amount")) or 0 end
+
+function R.UnitPromotion(unit,name)
+    local promotion=GameInfo.UnitPromotions[name]
+    return promotion~=nil and unit:GetExperience():HasPromotion(promotion.Index)
+end
+function R.UnitSight(unit)
+    return GameInfo.Units[unit:GetType()].BaseSightRange
+        +(R.UnitPromotion(unit,"PROMOTION_RUTTER") and PromotionAmount("RUTTER_SIGHT_BONUS") or 0)
+        +(R.UnitPromotion(unit,"PROMOTION_OBSERVATION") and PromotionAmount("OBSERVATION_INCREASED_SIGHT_RANGE") or 0)
+        +(R.UnitPromotion(unit,"PROMOTION_SCOUT_PLANES") and PromotionAmount("SCOUT_PLANES_BONUS_SIGHT") or 0)
+end
+function R.AttackLimit(unit)
+    return 1+(R.UnitPromotion(unit,"PROMOTION_WOLFPACK") and PromotionAmount("WOLFPACK_ADDITIONAL_ATTACK") or 0)
+end
+function R.BoardingGold(defeatedStrength)
+    local percent=tonumber(ModifierArgument("BOARDING_GOLD_FROM_NAVAL_VICTORY","PercentDefeatedStrength")) or 0
+    return math.floor(defeatedStrength*percent/100)
+end
+
+local function NavalPromotionBonus(promotions,opponent,rangedDefense)
+    if not promotions then return 0 end
+    local row=opponent and GameInfo.Units[opponent]
+    return (row and row.Domain=="DOMAIN_SEA" and promotions.PROMOTION_EMBOLON
+        and PromotionAmount("EMBOLON_BONUS_VS_NAVAL") or 0)
+        +(row and row.Domain=="DOMAIN_SEA" and promotions.PROMOTION_HOMING_TORPEDOES
+        and PromotionAmount("HOMING_TORPEDOES_BONUS_VS_NAVAL") or 0)
+        +(row and row.PromotionClass=="PROMOTION_CLASS_NAVAL_RAIDER" and promotions.PROMOTION_CREEPING_ATTACK
+        and PromotionAmount("CREEPING_ATTACK_BONUS_VS_RAIDERS") or 0)
+        +(rangedDefense and promotions.PROMOTION_REINFORCED_HULL
+        and PromotionAmount("REINFORCED_HULL_BONUS_VS_RANGED") or 0)
 end
 local function UnitPromotionsSupported(unit)
     local unitType=GameInfo.Units[unit:GetType()].UnitType
@@ -401,6 +450,38 @@ function R.StoredPromotions(get)
     end
     if listed~=count then return nil end
     return stored
+end
+
+function R.RiverMoveBudget(get)
+    local moves=get("S_MOVES") or 0
+    local promotions=R.StoredPromotions(get)
+    if promotions and promotions.PROMOTION_WOLFPACK and not promotions.PROMOTION_SILENT_RUNNING
+        and get("S_ATTACKS")<(get("S_MAX_ATTACKS") or 1) then return 0 end
+    return moves
+end
+
+function R.RiverHealing(unitType,owner,vertex,promotions)
+    if not vertex or not promotions or R.Requirement(unitType)==nil then return 0 end
+    local diplomacy=Players[owner]:GetDiplomacy()
+    local territory="FRIENDLY"
+    -- A vertex has several banks. Use the least favorable territory it touches.
+    for _,id in ipairs(vertex.plots) do
+        local other=Map.GetPlotByIndex(id):GetOwner()
+        if other>=0 and other~=owner and diplomacy:IsAtWarWith(other) then
+            territory="ENEMY"
+            break
+        elseif other~=owner then territory="NEUTRAL" end
+    end
+    local healing=tonumber(GameInfo.GlobalParameters["COMBAT_HEAL_NAVAL_"..territory].Value)
+    if territory=="FRIENDLY" then return healing end
+    if promotions.PROMOTION_AUXILIARY_SHIPS then
+        healing=healing+PromotionAmount("AUXILIARY_SHIPS_"..territory.."_TERRITORY_HEAL")
+    elseif promotions.PROMOTION_SUPPLY_FLEET then
+        healing=healing+PromotionAmount("SUPPLY_FLEET_"..territory.."_TERRITORY_HEAL")
+    elseif promotions.PROMOTION_SUPER_CARRIER then
+        healing=healing+PromotionAmount("SUPER_CARRIER_"..territory.."_TERRITORY_HEAL")
+    end
+    return healing
 end
 
 function R.ExitSeaAvailable(sea,owner,unitType,riverCity)
@@ -467,13 +548,14 @@ function R.EntryUnit(unit)
         return false,"此舰种的编队通航尚未接入"
     end
     if not UnitPromotionsSupported(unit) then return false,"此晋升的河态适配待完成" end
-    if unit:GetAttacksRemaining() > 1 then return false,"额外攻击次数的河态适配待完成" end
+    if unit:GetAttacksRemaining()>R.AttackLimit(unit) then return false,"无法同步此船的额外攻击次数" end
     return true
 end
 
-function R.CorsairCanRaid(get)
-    return R.Ordinary and get("S_UNIT_TYPE")==corsairType and get("S_PHASE")=="RIVER"
-        and get("S_PROMOTION_COUNT")==0 and get("S_MOVES")>0
+function R.RaiderCanRaid(get)
+    local unit=GameInfo.Units[get("S_UNIT_TYPE")]
+    return R.Ordinary and unit~=nil and unit.PromotionClass=="PROMOTION_CLASS_NAVAL_RAIDER"
+        and get("S_PHASE")=="RIVER" and R.RiverMoveBudget(get)>0
 end
 
 -- The existing vertex contacts are the adjacent bank tiles. Gameplay and the
@@ -517,6 +599,7 @@ end
 
 -- Revealed river-edge input only: never consult hidden depth/width first.
 function R.KnownEdge(edge, visibility)
+    if visibility==nil then return false end
     for _, plotID in ipairs(edge.plots) do
         if not visibility:IsRevealed(plotID) then return false end
     end
@@ -569,6 +652,7 @@ function R.RiverDamageAt(source, target, extra)
         attack=attack+DromonStrength(source.unitType)
             +(target.domain=="DOMAIN_SEA" and promotions.PROMOTION_LINE_OF_BATTLE and 7 or 0)
             +(target.domain=="DOMAIN_LAND" and promotions.PROMOTION_PREPARATORY_FIRE and 7 or 0)
+            +NavalPromotionBonus(promotions,target.unitType,false)
     end
     local damage = R.DamageAt(attack, target.defense, extra)
     if target.kind == "CITY" and target.walls > 0 then
@@ -580,10 +664,16 @@ end
 
 -- Both contexts independently read actual objects. No UI-supplied allowance,
 -- damage, health or movement value is accepted by authoritative gameplay.
-function R.SeaCombatUnit(unit)
+function R.SeaShip(unit)
     local unitType=GameInfo.Units[unit:GetType()].UnitType
+    if not R.Ordinary or not R.EntryType(unitType) or R.Requirement(unitType)==nil then return false end
+    if unit:GetX()<0 or unit:GetY()<0 then return false end
     local plot=Map.GetPlot(unit:GetX(),unit:GetY())
-    return R.Ordinary and (NavalRangedType(unitType) or submarines[unitType]~=nil) and plot~=nil and plot:IsWater()
+    return plot~=nil and plot:IsWater()
+end
+
+function R.SeaCombatUnit(unit)
+    return unit:GetRange()>0 and unit:GetRangedCombat()>0 and R.SeaShip(unit)
 end
 
 function R.RiverMeleeType(unitType)
@@ -591,11 +681,26 @@ function R.RiverMeleeType(unitType)
     return R.Ordinary and unit~=nil and unit.Combat>0 and unit.PromotionClass=="PROMOTION_CLASS_NAVAL_MELEE"
 end
 
+function R.RiverCityMeleeType(unitType)
+    return R.RiverMeleeType(unitType) and R.EntryType(unitType) and R.Requirement(unitType)~=nil
+end
+
+local function CityMeleeContact(graph, cityPlot, source)
+    for _,id in ipairs(graph.byPlot[cityPlot:GetIndex()] or {}) do
+        local edge=graph.edges[id]
+        if (edge.a==source.vertex or edge.b==source.vertex) and R.Gate(edge,source.unitType) then
+            return true
+        end
+    end
+    return false
+end
+
 function R.ReadRiverAttack(get, graph, kind, owner, id, expectedVertex)
     local source = {owner=get("OWNER"), phase=get("S_PHASE"), vertex=get("S_VERTEX"),
         moves=get("S_MOVES"), attacks=get("S_ATTACKS"), damage=get("S_DAMAGE"),
         maximum=get("S_MAX_DAMAGE"), ranged=get("S_RANGED"), range=get("S_RANGE"),
         unitType=get("S_UNIT_TYPE"),promotions=R.StoredPromotions(get),formation=get("S_FORMATION"),
+        level=get("S_LEVEL") or 1,
         baseFormation=get("BASE_FORMATION"), pending=get("PENDING"), halted=get("HALTED")}
     source.prizeShip=get("S_UNIT_TYPE")==seaDogType and get("S_PRIZE_SHIPS")~=false
     source.melee=R.RiverMeleeType(source.unitType)
@@ -621,6 +726,7 @@ function R.ReadRiverAttack(get, graph, kind, owner, id, expectedVertex)
         target.vertex,target.name=vertex,read("S_NAME")
         target.naval=true
         local targetType=read("S_UNIT_TYPE")
+        target.unitType=targetType
         target.domain="DOMAIN_SEA"
         target.prizeEligible=SingleCombatHull(targetType) and read("S_PROMOTION_COUNT")==0
             and read("S_FORMATION")==MilitaryFormationTypes.STANDARD_FORMATION
@@ -633,7 +739,11 @@ function R.ReadRiverAttack(get, graph, kind, owner, id, expectedVertex)
         target.pending=read("PENDING")~=nil or read("HALTED")==true
         target.maximum,target.damage=read("S_MAX_DAMAGE"),read("S_DAMAGE")
         target.health=target.maximum-target.damage
-        target.defense=R.Wounded(read("S_COMBAT"),target.damage,target.maximum)+DromonStrength(targetType)+R.RiverAdmiralBonus(read,graph)
+        target.baseStrength=read("S_COMBAT")
+        target.defense=R.Wounded(target.baseStrength,target.damage,target.maximum)+DromonStrength(targetType)
+            +R.RiverAdmiralBonus(read,graph)
+            +NavalPromotionBonus(R.StoredPromotions(read),source.unitType,not source.melee)
+        if source.melee then source.combat=source.combat+NavalPromotionBonus(source.promotions,targetType,false) end
         local origin=graph.vertices[source.vertex]
         if origin~=nil then
             local destination=graph.vertices[vertex]
@@ -670,9 +780,9 @@ function R.ReadRiverAttack(get, graph, kind, owner, id, expectedVertex)
     target.supported=true
     if kind == "UNIT" then
         local definition=GameInfo.Units[object:GetType()]
-        target.domain=definition.Domain
-        target.supported=definition.UnitType=="UNIT_CROSSBOWMAN" or R.SeaCombatUnit(object)
-        target.naval=R.SeaCombatUnit(object)
+        target.domain,target.unitType=definition.Domain,definition.UnitType
+        target.naval=R.SeaShip(object)
+        target.supported=definition.UnitType=="UNIT_CROSSBOWMAN" or target.naval
         if source.prizeShip and target.naval then
             target.prizeEligible=SingleCombatHull(definition.UnitType)
                 and #Units.GetUnitsInPlotLayerID(target.x,target.y,MapLayers.ANY)==1
@@ -695,13 +805,27 @@ function R.ReadRiverAttack(get, graph, kind, owner, id, expectedVertex)
         target.defense=district:GetDefenseStrength()
         target.health=district:GetMaxDamage(DefenseTypes.DISTRICT_GARRISON)-district:GetDamage(DefenseTypes.DISTRICT_GARRISON)
         target.walls=district:GetMaxDamage(DefenseTypes.DISTRICT_OUTER)-district:GetDamage(DefenseTypes.DISTRICT_OUTER)
+        if source.melee and R.RiverCityMeleeType(source.unitType) then
+            target.cityMeleeContact=CityMeleeContact(graph,plot,source)
+        end
     else
         target.maximum,target.damage=object:GetMaxDamage(),object:GetDamage()
         target.health=target.maximum-target.damage
-        target.defense=R.Wounded(object:GetCombat(),target.damage,target.maximum)
+        target.baseStrength=object:GetCombat()
+        local promotions={}
+        for _,name in ipairs({"PROMOTION_EMBOLON","PROMOTION_HOMING_TORPEDOES",
+            "PROMOTION_REINFORCED_HULL","PROMOTION_CREEPING_ATTACK"}) do
+            promotions[name]=R.UnitPromotion(object,name)
+        end
+        target.defense=R.Wounded(target.baseStrength,target.damage,target.maximum)
             +math.min(6,object:GetFortifyTurns()*3)+plot:GetDefenseModifier()
-            +DromonStrength(GameInfo.Units[object:GetType()].UnitType)
-            +OceanStrength(GameInfo.Units[object:GetType()].UnitType,plot)
+            +DromonStrength(target.unitType)+OceanStrength(target.unitType,plot)
+            +NavalPromotionBonus(promotions,source.unitType,not source.melee)
+        -- The stock Convoy requirement refers to a linked escort, not fleet size.
+        if R.UnitPromotion(object,"PROMOTION_CONVOY") and object.GetFormationUnitCount
+            and object:GetFormationUnitCount()>1 then
+            target.defense=target.defense+PromotionAmount("CONVOY_BONUS_IN_FORMATION")
+        end
     end
     return source,target,object
 end
@@ -710,8 +834,9 @@ function R.EvaluateRiverAttack(source,target)
     local result={allowed=false,target=target,movesAfter=0,attacksAfter=source.attacks and math.max(0,source.attacks-1)}
     local function Deny(reason) result.reason=reason;return result end
     if source.phase ~= "RIVER" then return Deny("河船不在河上") end
+    local cityMelee=source.melee and target.kind=="CITY" and R.RiverCityMeleeType(source.unitType)
     if source.melee then
-        if target.kind~="RIVER" then return Deny("河上近战目前限于相邻河船") end
+        if target.kind~="RIVER" and not cityMelee then return Deny("河上近战目标不可用") end
     elseif source.range<=0 or source.ranged<=0 then return Deny("此船没有远程攻击") end
     if not source.active then return Deny("当前不是攻击者的行动回合") end
     if source.pending ~= nil or source.halted then return Deny("正在处理上一个行动") end
@@ -724,6 +849,14 @@ function R.EvaluateRiverAttack(source,target)
     end
     if source.attacks <= 0 then return Deny("本回合攻击次数已用完") end
     if source.moves <= 0 then return Deny("本回合移动力已用完") end
+    if cityMelee then
+        if not ExposedMembers.RN_CityMeleeReady or ((source.level>1
+            or source.formation~=MilitaryFormationTypes.STANDARD_FORMATION)
+            and not ExposedMembers.RN_CityMeleeProgressReady) then return Deny("河上攻城扩展未加载") end
+        if not target.cityMeleeContact then return Deny("船只必须位于与市中心相接的可通航河边端点") end
+        result.allowed,result.cityMelee=true,true
+        return result
+    end
     if source.melee then
         if not target.inRange then return Deny("近战目标必须在同一条河边的另一端") end
         if not target.reach then return Deny(target.sightReason or "目标河边无法通行") end
@@ -751,6 +884,7 @@ function R.EvaluateRiverAttack(source,target)
     end
     if not target.flat then return Deny(target.sightReason or "当前没有视线") end
     result.allowed=true
+    if source.promotions.PROMOTION_SILENT_RUNNING or result.attacksAfter>0 then result.movesAfter=source.moves end
     result.minimum=R.RiverDamageAt(source,target,0)
     result.maximum=R.RiverDamageAt(source,target,CombatParameter("COMBAT_MAX_EXTRA_DAMAGE"))
     if source.prizeShip and target.naval and result.maximum>=target.health then
@@ -855,7 +989,7 @@ function R.RiverDetected(get,graph,viewer)
 end
 
 function R.ReadShoreAttack(get,graph,kind,owner,id,cityStrength)
-    local source={kind=kind,owner=owner,id=id,exists=false,pending=get("PENDING"),halted=get("HALTED")}
+    local source={kind=kind,owner=owner,id=id,exists=false,pending=get("PENDING"),halted=get("HALTED"),capacity=1}
     local target={owner=get("OWNER"),vertex=get("S_VERTEX"),exists=get("S_PHASE")=="RIVER",
         damage=get("S_DAMAGE"),maximum=get("S_MAX_DAMAGE"),combat=get("S_COMBAT")}
     if get("S_UNIT_TYPE")=="UNIT_GREAT_ADMIRAL" then target.exists=false end
@@ -883,19 +1017,26 @@ function R.ReadShoreAttack(get,graph,kind,owner,id,cityStrength)
         if cityStrength~=nil then source.attack=cityStrength(district) end
     else
         local unitType=GameInfo.Units[object:GetType()].UnitType
+        source.unitType=unitType
         source.sea=R.SeaCombatUnit(object)
         source.supported=UnitPromotionsSupported(object) and (unitType=="UNIT_CROSSBOWMAN"
             or (source.sea and R.CombatFormation(unitType,object:GetMilitaryFormation())))
         source.moves,source.attacks=object:GetMovesRemaining(),object:GetAttacksRemaining()
+        source.capacity=R.AttackLimit(object)
+        source.moveAfterAttack=R.UnitPromotion(object,"PROMOTION_SILENT_RUNNING")
         source.attack=R.Wounded(object:GetRangedCombat(),object:GetDamage(),object:GetMaxDamage())
             +DromonStrength(unitType)+OceanStrength(unitType,Map.GetPlot(source.x,source.y))
         local navalPromotion=GameInfo.UnitPromotions.PROMOTION_LINE_OF_BATTLE
         if object:GetExperience():HasPromotion(navalPromotion.Index) then source.attack=source.attack+7 end
+        if R.UnitPromotion(object,"PROMOTION_HOMING_TORPEDOES") then
+            source.attack=source.attack+PromotionAmount("HOMING_TORPEDOES_BONUS_VS_NAVAL")
+        end
     end
     target.visible=target.exists and R.RiverDetected(get,graph,owner)
     if target.visible then
         target.name=get("S_NAME");target.health=target.maximum-target.damage
         target.defenseBonus=R.RiverAdmiralBonus(get,graph)
+            +NavalPromotionBonus(R.StoredPromotions(get),source.unitType,true)
         if kind=="UNIT" then target.defenseBonus=target.defenseBonus+DromonStrength(get("S_UNIT_TYPE")) end
         local covered,reason=R.PlotSight(Map.GetPlot(source.x,source.y),source.range,source.owner)
         target.sightReason=reason
@@ -935,9 +1076,7 @@ function R.ReadRiverAirAttack(get,graph,owner,id)
     if owner==get("OWNER") or not player:GetDiplomacy():IsAtWarWith(get("OWNER")) then return Deny("双方尚未交战") end
     if get("PENDING")~=nil or get("HALTED") then return Deny("目标河船正在处理其他行动") end
     if ExposedMembers.RN_RiverAirReady~=true then return Deny("原生空袭扩展未加载") end
-    if not SingleCombatHull(get("S_UNIT_TYPE")) or get("S_FORMATION")~=MilitaryFormationTypes.STANDARD_FORMATION then
-        return Deny("河上空袭候选目前支持单艘四段帆船和护卫舰")
-    end
+    if R.Requirement(get("S_UNIT_TYPE"))==nil then return Deny("此单位不能作为河上空袭目标") end
     local fuses=GameInfo.UnitPromotions.PROMOTION_PROXIMITY_FUSES.Index
     local promotions=R.StoredPromotions(get)
     if promotions==nil then
@@ -964,6 +1103,7 @@ function R.ReadRiverAirAttack(get,graph,owner,id)
     if contacts<2 then return Deny("河船端点需要两个可见且在飞机射程内的接触格") end
     result.allowed,result.tile,result.attacksAfter=true,tile,attacks-1
     result.promotion=promotions.PROMOTION_PROXIMITY_FUSES and fuses or -1
+    result.formation=get("S_FORMATION") or MilitaryFormationTypes.STANDARD_FORMATION
     return result,unit
 end
 
@@ -981,18 +1121,24 @@ function R.EvaluateShoreAttack(source,target,incomingReset)
     if not source.atWar then return Deny("双方尚未交战") end
     if not source.supported then return Deny("当前战斗候选尚未接入此攻击来源") end
     if source.kind=="UNIT" and source.actionStateReady==false then return Deny("原生射击状态扩展未加载") end
-    if not incomingReset and source.native+source.custom>=1 then return Deny("本回合原版与河船射击共享次数已用完") end
+    if not incomingReset and source.native+source.custom>=source.capacity then return Deny("本回合原版与河船射击共享次数已用完") end
     if source.kind=="CITY" then
         if not incomingReset and source.spent>0 and not source.reserved then return Deny("本回合城防攻击次数已用完") end
     elseif not incomingReset then
         if source.moves<=0 or (source.attacks<=0 and not source.precharged) then return Deny("原版攻击余次或移动许可已耗尽") end
-        if source.precharged and source.attacks~=0 then return Deny("AI预占额度尚未经原版刷新") end
+        if source.precharged and source.attacks~=source.capacity-source.native-source.custom-1 then
+            return Deny("AI预占额度尚未经原版刷新")
+        end
     end
     if not target.inRange then
         return Deny(target.sightReason or (source.sea and "河船端点需要两个同时可见且在射程、视线内的接触格"
             or "顶点未接触射程及视线内的格"))
     end
     result.allowed=true
+    if source.kind=="UNIT" then
+        result.attacksAfter=source.precharged and source.attacks or math.max(0,source.attacks-1)
+        if source.moveAfterAttack or result.attacksAfter>0 then result.movesAfter=source.moves end
+    end
     if source.attack~=nil then
         result.minimum=R.ShoreDamageAt(source,target,0)
         result.maximum=R.ShoreDamageAt(source,target,CombatParameter("COMBAT_MAX_EXTRA_DAMAGE"))

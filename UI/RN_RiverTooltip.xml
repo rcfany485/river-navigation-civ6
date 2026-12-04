@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Context>
+  <AlphaAnim ID="RiverTooltip" Anchor="L,B" Speed="4" Cycle="Once" Hidden="1" ConsumeMouse="0">
+    <Grid ID="RiverBacking" Style="TTGrid" Anchor="L,B" ConsumeMouse="0"/>
+    <Stack ID="RiverInfo" StackGrowth="Bottom" Anchor="L,B" Offset="7,12" StackPadding="5" ConsumeMouse="0">
+      <Label ID="RiverName" Style="TTText" WrapWidth="260" ConsumeMouse="0"/>
+      <Label ID="RiverDetails" Style="TTText" WrapWidth="260" ConsumeMouse="0"/>
+    </Stack>
+  </AlphaAnim>
+</Context>

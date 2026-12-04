@@ -254,13 +254,17 @@ local function StartHandoff(destination)
         return DenyExit("船只晋升、编队或经验记录无法恢复")
     end
     local vis=PlayersVisibility[Game.GetLocalPlayer()]
+    if vis==nil then return DenyExit("当前玩家视野暂不可用") end
+    local moves,sight=R.RiverMoveBudget(Get),S("SIGHT")
+    local function ExitEdge(edge)
+        if not R.KnownEdge(edge,vis) then return false end
+        local border=R.RiverBorderBlock(edge,Get("OWNER"))
+        if border~=nil then return false,border end
+        return not Occupied(edge.a) and not Occupied(edge.b)
+    end
     if destination~=nil and R.RiverCity(graph,destination,Get("OWNER")) then
-        local plan=R.CityPlan(graph,destination,S("VERTEX"),unitType,S("MOVES"),Get("OWNER"),
-            function(edge)
-                return R.KnownEdge(edge,vis) and not R.RiverBorderBlock(edge,Get("OWNER"))
-                    and not Occupied(edge.a) and not Occupied(edge.b)
-            end)
-        if plan==nil or not R.MovementSight(graph,plan,unitType)
+        local plan=R.CityPlan(graph,destination,S("VERTEX"),unitType,moves,Get("OWNER"),ExitEdge)
+        if plan==nil or not R.MovementSight(graph,plan,unitType,sight)
             or not R.ExitSeaAvailable(destination,Get("OWNER"),unitType,true) then return false end
         connectionMouth,connectionSea=plan.mouth,plan.sea
         -- A ship berthed in the city may have no visible model until selected.
@@ -268,12 +272,11 @@ local function StartHandoff(destination)
         Request("exit",nil,nil,shipID)
         return true
     end
-    local plan,reason=R.MouthPlan(graph,R.Mouths(Get),Get("SEA"),S("VERTEX"),unitType,S("MOVES"),true,
-        function(edge) return R.KnownEdge(edge,vis) and not Occupied(edge.a) and not Occupied(edge.b) end)
+    local plan,reason=R.MouthPlan(graph,R.Mouths(Get),Get("SEA"),S("VERTEX"),unitType,moves,true,ExitEdge)
     if plan==nil then
         return DenyExit(tostring(reason))
     end
-    local sightOK,sightReason=R.MovementSight(graph,plan,unitType)
+    local sightOK,sightReason=R.MovementSight(graph,plan,unitType,sight)
     if not sightOK then return DenyExit(sightReason) end
     if R.Ordinary then connectionMouth,connectionSea=plan.mouth,plan.sea end
     local px,py,pz=world(graph.vertices[Get("MOUTH")])
@@ -357,6 +360,11 @@ local function QueryRetire(result)
     local individual=S("ADMIRAL")
     local person=individual and GameInfo.GreatPersonIndividuals[individual]
     result.plot=R.AdmiralRetirementPlot(Get("OWNER"),graph,graph.vertices[S("VERTEX")],person,R.Mouths(Get))
+end
+local function DeleteRiverShip(id)
+    if ShipGet(id,"S_PHASE")~="RIVER" or ShipGet(id,"OWNER")~=Game.GetLocalPlayer() then return end
+    if shipSelected and id==shipID then CancelMode() end
+    Request("delete",nil,nil,id)
 end
 
 local function HandoffTick(dt)
@@ -453,6 +461,7 @@ local function OnShutdown()
     LuaEvents.RN_E2_QueryRiverSelection.Remove(QueryRiverSelection)
     LuaEvents.RN_E2_QueryRiverLocation.Remove(QueryRiverLocation)
     LuaEvents.RN_E2_SkipRiverShip.Remove(SkipRiverShip)
+    LuaEvents.RN_E2_DeleteRiverShip.Remove(DeleteRiverShip)
     LuaEvents.RN_E2_BeginRetire.Remove(BeginRetire)
     LuaEvents.RN_E2_QueryRetire.Remove(QueryRetire)
 end
@@ -496,6 +505,7 @@ LuaEvents.RN_E2_CancelMode.Add(CancelMode)
 LuaEvents.RN_E2_QueryRiverSelection.Add(QueryRiverSelection)
 LuaEvents.RN_E2_QueryRiverLocation.Add(QueryRiverLocation)
 LuaEvents.RN_E2_SkipRiverShip.Add(SkipRiverShip)
+LuaEvents.RN_E2_DeleteRiverShip.Add(DeleteRiverShip)
 LuaEvents.RN_E2_BeginRetire.Add(BeginRetire)
 LuaEvents.RN_E2_QueryRetire.Add(QueryRetire)
 ContextPtr:SetUpdate(function(dt) routeUI.Tick(dt);HandoffTick(dt);combatUI.Tick(dt);RetireTick(dt) end)

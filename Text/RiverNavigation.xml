@@ -8,7 +8,7 @@
       <Text>让合格舰船沿原版河流航行。</Text>
     </Row>
     <Row Tag="LOC_RN_MOD_DESCRIPTION" Language="zh_Hans_CN">
-      <Text>舰船可按河段水深与有效航宽通航。支持河上移动、战斗与存档。</Text>
+      <Text>舰船按河段水深与有效航宽通航。玩家与 AI 的近战舰船均可从河上攻击与河边相接的敌方城市。</Text>
     </Row>
     <Row Tag="LOC_RN_NAV_UNIT_REQUIREMENT" Language="zh_Hans_CN">
       <Text>深度：D{1_Grade}（{2_Metres}米）[NEWLINE]宽度：{3_Width}米</Text>
@@ -23,7 +23,7 @@
       <Text>Navigate the original rivers with eligible ships.</Text>
     </Row>
     <Row Tag="LOC_RN_MOD_DESCRIPTION" Language="en_US">
-      <Text>Ships navigate rivers according to each edge’s depth and effective width. Supports river movement, combat, and saved games.</Text>
+      <Text>Ships navigate rivers according to each edge’s depth and effective width. Player and AI melee ships can attack enemy cities from adjacent river vertices.</Text>
     </Row>
     <Row Tag="LOC_RN_NAV_UNIT_REQUIREMENT" Language="en_US">
       <Text>Depth: D{1_Grade} ({2_Metres} m)[NEWLINE]Width: {3_Width} m</Text>

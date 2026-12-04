@@ -8,6 +8,9 @@ ExposedMembers.RN_SeaDogCaptureReady=UnitManager.RN_CaptureSeaUnitFromRiver~=nil
 ExposedMembers.RN_RiverPrizeReady=UnitManager.RN_RollRiverPrize~=nil
 ExposedMembers.RN_RiverAirReady=UnitManager.RN_ResolveRiverAirCombat~=nil
 ExposedMembers.RN_RiverLevelRestoreReady=UnitManager.RN_RestoreRiverShipWithLevel~=nil
+ExposedMembers.RN_CityMeleeReady=UnitManager.RN_ResolveRiverCityMelee~=nil
+    and UnitManager.RN_GetUnitLevel~=nil and UnitManager.RN_BerthRiverCityMeleeWinner~=nil
+ExposedMembers.RN_CityMeleeProgressReady=UnitManager.RN_PrepareRiverCityMeleeShip~=nil
 ExposedMembers.RN_CorsairDetectorSight=nil
 if UnitManager.RN_CompareUnitSight then
     ExposedMembers.RN_CorsairDetectorSight=function(owner,id)
@@ -124,6 +127,15 @@ local function ResetLedger(object)
     object:SetProperty("RN_E2_TURN", Game.GetCurrentGameTurn())
     object:SetProperty("RN_E2_NATIVE", 0); object:SetProperty("RN_E2_CUSTOM", 0)
 end
+local function SetSpentAttacks(unit,spent)
+    local ability=unit:GetAbility()
+    for index=1,2 do
+        local key="ABILITY_RN_AQ_SPENT_"..index
+        local count=ability:GetAbilityCount(key)
+        local value=index<=spent and 1 or 0
+        if count~=value then ability:ChangeAbilityCount(key,value-count) end
+    end
+end
 local function Damage(attack, defense)
     local extra = Game.GetRandNum(Parameter("COMBAT_MAX_EXTRA_DAMAGE") + 1, "RN E2 combat")
     return R.DamageAt(attack, defense, extra)
@@ -131,7 +143,7 @@ end
 local function Wounded(strength, damage, maximum)
     return R.Wounded(strength, damage, maximum)
 end
-local function RiverDeath(expired)
+local function RiverDeath(expired, removalMessage)
     local hero=RiverHero()
     local carrier=RiverCarrier()
     ChangeVision(S("VERTEX"), nil); SS("PHASE", "DEAD")
@@ -145,7 +157,8 @@ local function RiverDeath(expired)
             if unit and unit:GetX()==-9999 and unit:GetY()==-9999 then units:Destroy(unit) end
         end
     end
-    Message(expired and "辛巴达寿命已尽，已移除河上旗标与视野" or "河船阵亡；独立船态停用，顶点视野移除，不重建原生船")
+    Message(removalMessage or (expired and "辛巴达寿命已尽，已移除河上旗标与视野"
+        or "河船阵亡；独立船态停用，顶点视野移除，不重建原生船"))
 end
 local function Finish()
     local key = Get("PENDING")
@@ -213,25 +226,28 @@ local function Enter(params, owner)
     end
     local function EntryEdge(edge) return RouteEdgeAllowed(edge,owner) end
     local plan,pathReason
+    local availableMoves=unit:GetMovementMovesRemaining()
     if fromCity then
-        plan,pathReason=R.CityPlan(currentGraph,sea,target,definition.UnitType,unit:GetMovesRemaining(),owner,EntryEdge)
+        plan,pathReason=R.CityPlan(currentGraph,sea,target,definition.UnitType,availableMoves,owner,EntryEdge)
     else
         plan,pathReason=R.MouthPlan(currentGraph,mouths,sea:GetIndex(),target,
-            definition.UnitType,unit:GetMovesRemaining(),false,EntryEdge)
+            definition.UnitType,availableMoves,false,EntryEdge)
     end
     if plan == nil then Message("DENIED: " .. pathReason .. "；未删船、未扣移动"); return end
-    local sightOK,sightReason=R.MovementSight(currentGraph,plan,definition.UnitType)
+    local sight=R.UnitSight(unit)
+    local sightOK,sightReason=R.MovementSight(currentGraph,plan,definition.UnitType,sight)
     if not sightOK then Message("DENIED: "..sightReason.."；原船和移动力未改变");return end
     local vertex = currentGraph.vertices[target]
     if vertex == nil then Halt("目标顶点未映射到当前河网；未删船、未扣移动"); return end
     if params.NativeUnitID ~= unit:GetID() or params.NativeLevel == nil then
         Message("DENIED: 界面未提供此船的原版等级，未删船、未扣移动"); return
     end
-    if R.Ordinary and definition.UnitType=="UNIT_FRIGATE" and unit:GetMilitaryFormation()~=MilitaryFormationTypes.STANDARD_FORMATION
+    if R.Ordinary and unit:GetMilitaryFormation()~=MilitaryFormationTypes.STANDARD_FORMATION
         and UnitManager.RN_RestoreRiverFrigateFormation==nil then
         Message("DENIED: 编队恢复扩展未加载；未删船、未扣移动");return
     end
-    if R.Ordinary and params.NativeLevel>1 and UnitManager.RN_RestoreRiverShipWithLevel==nil then
+    local level=UnitManager.RN_GetUnitLevel and UnitManager.RN_GetUnitLevel(owner,unit:GetID()) or params.NativeLevel
+    if R.Ordinary and level>1 and UnitManager.RN_RestoreRiverShipWithLevel==nil then
         Message("DENIED: 出河等级恢复扩展未加载；未删船、未扣移动");return
     end
     local hero=definition.UnitType=="UNIT_HERO_SINBAD"
@@ -247,8 +263,9 @@ local function Enter(params, owner)
     local oldID=unit:GetID()
     local remainingMoves=unit:GetMovesRemaining()-plan.cost
     local remainingAttacks=unit:GetAttacksRemaining()
+    local maxAttacks=R.AttackLimit(unit)
     local beforeVision,visibility={},PlayersVisibility[owner]
-    for id in pairs(R.Coverage({sea:GetIndex()},definition.BaseSightRange)) do
+    for id in pairs(R.Coverage({sea:GetIndex()},sight)) do
         beforeVision[id]=visibility:GetVisibilityCount(id)
     end
     local offMapAircraft={}
@@ -282,9 +299,7 @@ local function Enter(params, owner)
     local promotions, promotionCount = Promotions(unit)
     SS("XP", experience:GetExperiencePoints()); SS("PROMOTIONS", promotions)
     SS("PROMOTION_COUNT", promotionCount)
-    -- Level is read by the UI from this native unit. Gameplay's promotion
-    -- membership and XP remain authoritative; never use the UI-only list API.
-    SS("LEVEL", params.NativeLevel); SS("NEXT_XP", experience:GetExperienceForNextLevel())
+    SS("LEVEL", level); SS("NEXT_XP", experience:GetExperienceForNextLevel())
     local rawPromotions = S("PROMOTIONS")
     print("[RN E2] ENTER_PROGRESS native_count=" .. promotionCount
         .. " stored_count=" .. S("PROMOTION_COUNT") .. " raw_promotions=" .. tostring(rawPromotions)
@@ -303,13 +318,15 @@ local function Enter(params, owner)
     end
     SS("ADMIRAL_TURN_MOVE",nil)
     SS("MOVES", remainingMoves); SS("MAX_MOVES", maxMoves)
-    SS("ATTACKS", remainingAttacks); SS("MAX_ATTACKS", 1)
+    SS("ATTACKS", remainingAttacks); SS("MAX_ATTACKS", maxAttacks)
     SS("RANGE", unit:GetRange()); SS("COMBAT", unit:GetCombat()); SS("RANGED", unit:GetRangedCombat())
-    SS("SIGHT", definition.BaseSightRange)
+    SS("SIGHT", sight)
     if definition.UnitType=="UNIT_GREAT_ADMIRAL" then
         SS("ADMIRAL",unit:GetGreatPerson():GetIndividual())
     end
     SS("TURN", Game.GetCurrentGameTurn())
+    SS("MOVED_TURN",Game.GetCurrentGameTurn())
+    SS("ATTACKED_TURN",remainingAttacks<maxAttacks and Game.GetCurrentGameTurn() or nil)
     for id,count in pairs(beforeVision) do
         Set("BEFORE_VISION_" .. id,count)
     end
@@ -327,12 +344,13 @@ local function Move(to)
     if S("PHASE") ~= "RIVER" or Graph().vertices[to] == nil then Message("DENIED: 无有效河船或目标顶点"); return end
     if R.Mouths(Get)[to] ~= nil then Message("DENIED: 河口不是目的地；请直接选择绑定海格出河"); return end
     local unitType=S("UNIT_TYPE")
-    local plan, reason = R.Plan(Graph(), S("VERTEX"), to, unitType, S("MOVES"), 0, KnownToOwner)
+    local plan, reason = R.Plan(Graph(), S("VERTEX"), to, unitType, R.RiverMoveBudget(Get), 0, KnownToOwner)
     if plan == nil then Message("DENIED: " .. reason); return end
-    local sightOK,sightReason=R.MovementSight(Graph(),plan,unitType)
+    local sightOK,sightReason=R.MovementSight(Graph(),plan,unitType,S("SIGHT"))
     if not sightOK then Message("DENIED: "..sightReason);return end
     if #plan.edges == 0 then return end
     local from = S("VERTEX"); SS("MOVES", S("MOVES") - plan.cost)
+    SS("MOVED_TURN",Game.GetCurrentGameTurn())
     FollowRiverSight(plan.vertices, from); SS("VERTEX", to)
     Message("MOVE " .. from .. " -> " .. to .. "，经过" .. #plan.edges .. "条合格河边，扣"
         .. plan.cost .. "移动，剩余" .. S("MOVES"))
@@ -347,12 +365,12 @@ local function Exit(params)
     local toCity=R.RiverCity(Graph(),sea,owner)
     local plan,reason
     if toCity then
-        plan,reason=R.CityPlan(Graph(),sea,S("VERTEX"),unitType,S("MOVES"),owner,KnownToOwner)
+        plan,reason=R.CityPlan(Graph(),sea,S("VERTEX"),unitType,R.RiverMoveBudget(Get),owner,KnownToOwner)
     else
-        plan,reason=R.MouthPlan(Graph(),R.Mouths(Get),seaID,S("VERTEX"),unitType,S("MOVES"),true,KnownToOwner)
+        plan,reason=R.MouthPlan(Graph(),R.Mouths(Get),seaID,S("VERTEX"),unitType,R.RiverMoveBudget(Get),true,KnownToOwner)
     end
     if plan == nil then Message("DENIED: " .. reason); return end
-    local sightOK,sightReason=R.MovementSight(Graph(),plan,unitType)
+    local sightOK,sightReason=R.MovementSight(Graph(),plan,unitType,S("SIGHT"))
     if not sightOK then Message("DENIED: "..sightReason);return end
     if R.StoredPromotions(Get)==nil then Message("DENIED: 河态晋升记录无法恢复");return end
     if not R.ExitSeaAvailable(sea,owner,unitType,toCity) then
@@ -374,7 +392,7 @@ local function Exit(params)
     end
     local restore=admiral and UnitManager.RN_RestoreRiverAdmiral or UnitManager.RN_RestoreRiverShip
     local formation=S("FORMATION")
-    local formed=R.Ordinary and unitType=="UNIT_FRIGATE" and formation~=MilitaryFormationTypes.STANDARD_FORMATION
+    local formed=R.Ordinary and formation~=MilitaryFormationTypes.STANDARD_FORMATION
     if formed then
         restore=UnitManager.RN_RestoreRiverFrigateFormation
         if restore==nil then Message("DENIED: 编队恢复扩展未加载");return end
@@ -449,7 +467,11 @@ local function Exit(params)
     print("[RN E2] EXIT_PROGRESS stored_count=" .. S("PROMOTION_COUNT")
         .. " native_count=" .. promotionCount .. " xp=" .. unit:GetExperience():GetExperiencePoints())
     if penalty < 0 or penalty > 2 then Halt("无法同步出河后的攻击次数"); return end
-    for i = 1, penalty do unit:GetAbility():ChangeAbilityCount("ABILITY_RN_AQ_SPENT_" .. i, 1) end
+    SetSpentAttacks(unit,penalty)
+    if UnitManager.RN_RecordRiverAttack and S("ATTACKED_TURN")==Game.GetCurrentGameTurn()
+        and not R.UnitPromotion(unit,"PROMOTION_DECK_CREWS") then
+        UnitManager.RN_RecordRiverAttack(owner,unit:GetID())
+    end
     SS("MOVES", S("MOVES") - plan.cost)
     FollowRiverSight(plan.vertices, S("VERTEX"))
     ChangeVision(plan.mouth, nil); SS("PHASE", "EXIT")
@@ -531,6 +553,7 @@ local function ForceAdmiralRetreat(source,target)
     end)
     ChangeVision(source.vertex,target.vertex)
     SS("VERTEX",target.vertex);SS("ATTACKS",source.attacks-1);SS("MOVES",0)
+    SS("MOVED_TURN",Game.GetCurrentGameTurn());SS("ATTACKED_TURN",Game.GetCurrentGameTurn())
     Set("COMBAT_TARGET_NAME",target.name);Set("COMBAT_DAMAGE",0)
     Set("COMBAT_CAPTURED",false);Set("COMBAT_RECOIL",nil);Set("COMBAT_RETREAT",true)
     Message("敌方统帅已撤回本国首都；我方占据目标顶点")
@@ -548,6 +571,7 @@ local function RiverMelee(source,target)
     local kill=hit==target.health
     local xp=Parameter("EXPERIENCE_NOT_COMBAT_RANGED")
     SS("ATTACKS",source.attacks-1);SS("MOVES",0)
+    SS("ATTACKED_TURN",Game.GetCurrentGameTurn())
     SS("DAMAGE",source.damage+recoil)
     SS("XP",S("XP")+xp+Parameter("EXPERIENCE_COMBAT_ATTACKER_BONUS")
         +(kill and Parameter("EXPERIENCE_KILL_BONUS") or 0))
@@ -560,6 +584,7 @@ local function RiverMelee(source,target)
     elseif kill then
         ChangeVision(source.vertex,target.vertex)
         SS("VERTEX",target.vertex)
+        SS("MOVED_TURN",Game.GetCurrentGameTurn())
     end
     Set("COMBAT_TARGET_NAME",target.name);Set("COMBAT_DAMAGE",hit)
     Set("COMBAT_CAPTURED",false);Set("COMBAT_RECOIL",recoil)
@@ -570,10 +595,103 @@ local function RiverMelee(source,target)
         .." end="..S("VERTEX").." moves="..S("MOVES").." attacks="..S("ATTACKS"))
     return true
 end
+local function RiverCityMelee(source,target)
+    local unitIndex=GameInfo.Units[source.unitType].Index
+    local units=Players[source.owner]:GetUnits()
+    local unit=units:Create(unitIndex)
+    if not unit then Message("DENIED: 无法创建无占位的攻城船");return false end
+    if unit:GetX()~=-9999 or unit:GetY()~=-9999 then
+        units:Destroy(unit)
+        Message("DENIED: 原版攻城船未保持无占位状态")
+        return false
+    end
+
+    local id=unit:GetID()
+    local experience=unit:GetExperience()
+    experience:SetVeteranName(S("NAME"))
+    local prepare=UnitManager.RN_PrepareRiverCityMeleeShip
+    if prepare then
+        if prepare(source.owner,id,unitIndex,source.level,S("XP"),source.formation)~=1 then
+            units:Destroy(unit)
+            Message("DENIED: 原版攻城船无法恢复经验或编队")
+            return false
+        end
+    else
+        experience:ChangeExperience(S("XP")-experience:GetExperiencePoints())
+    end
+    if S("PROMOTION_COUNT")>0 then
+        for promotionID in string.gmatch(S("PROMOTIONS"),"%d+") do experience:SetPromotion(tonumber(promotionID)) end
+    end
+    unit:SetDamage(S("DAMAGE"))
+    unit:ChangeMovesRemaining(source.moves-unit:GetMovesRemaining())
+    local _,promotionCount=Promotions(unit)
+    if unit:GetDamage()~=S("DAMAGE") or experience:GetExperiencePoints()~=S("XP")
+        or promotionCount~=S("PROMOTION_COUNT") or unit:GetMilitaryFormation()~=source.formation
+        or UnitManager.RN_GetUnitLevel(source.owner,id)~=(S("LEVEL") or 1)
+        or unit:GetMovesRemaining()~=source.moves or unit:GetAttacksRemaining()~=source.attacks then
+        units:Destroy(unit)
+        Message("DENIED: 攻城船状态未同步")
+        return false
+    end
+    local admiralAbility="ABILITY_GREAT_ADMIRAL_STRENGTH"
+    local grantAdmiral=source.admiralStrength>0 and unit:GetAbility():GetAbilityCount(admiralAbility)==0
+    if grantAdmiral then unit:GetAbility():ChangeAbilityCount(admiralAbility,1) end
+    local resolved=UnitManager.RN_ResolveRiverCityMelee(source.owner,id,unitIndex,target.owner,target.x,target.y)
+    local survivor=units:FindID(id)
+    if grantAdmiral and survivor then survivor:GetAbility():ChangeAbilityCount(admiralAbility,-1) end
+    if resolved~=1 then
+        if survivor then units:Destroy(survivor) end
+        Message("DENIED: 原版拒绝河船近战攻城")
+        return false
+    end
+    if not Players[source.owner]:IsHuman() then
+        print("[RN AI CITY MELEE] owner="..source.owner.." ship="..shipID
+            .." city="..target.owner..":"..target.id.." vertex="..source.vertex)
+    end
+
+    local city=CityManager.GetCityAt(target.x,target.y)
+    local captured=city~=nil and city:GetOwner()==source.owner
+    SS("MOVES",0);SS("ATTACKS",source.attacks-1)
+    SS("ATTACKED_TURN",Game.GetCurrentGameTurn())
+    Set("COMBAT_TARGET_NAME",target.name);Set("COMBAT_CAPTURED",captured)
+    if survivor==nil or survivor:GetDamage()>=survivor:GetMaxDamage() then
+        RiverDeath()
+        print("[RN CITY MELEE] resolved attacker_lost captured="..tostring(captured))
+        return true
+    end
+
+    experience=survivor:GetExperience()
+    SS("DAMAGE",survivor:GetDamage());SS("XP",experience:GetExperiencePoints())
+    SS("NEXT_XP",experience:GetExperienceForNextLevel())
+    SS("LEVEL",UnitManager.RN_GetUnitLevel(source.owner,id) or S("LEVEL"))
+    local nativeMoves=survivor:GetMovesRemaining()
+    if nativeMoves>0 then survivor:ChangeMovesRemaining(-nativeMoves) end
+    if captured then
+        local cityPlot=Map.GetPlot(target.x,target.y)
+        if (survivor:GetX()~=target.x or survivor:GetY()~=target.y)
+            and R.ExitSeaAvailable(cityPlot,source.owner,source.unitType,true) then
+            UnitManager.RN_BerthRiverCityMeleeWinner(source.owner,id,unitIndex,target.x,target.y)
+        end
+        local landed=units:FindID(id)
+        if landed and landed:GetX()==target.x and landed:GetY()==target.y and landed:GetAttacksRemaining()==0 then
+            ChangeVision(source.vertex,nil)
+            Set("SHIP_ID",id);Set("SEA",cityPlot:GetIndex())
+            SS("PHASE","SEA")
+            print("[RN CITY MELEE] captured and berthed id="..id.." attacks="..landed:GetAttacksRemaining())
+            return true
+        end
+        survivor=landed
+    end
+    if survivor then units:Destroy(survivor) end
+    print("[RN CITY MELEE] resolved berth=false captured="..tostring(captured).." damage="..S("DAMAGE")
+        .." xp="..S("XP").." vertex="..S("VERTEX"))
+    return true
+end
 local function RiverShotTarget(kind, targetOwner, targetID, targetVertex)
     local source,target,object=R.ReadRiverAttack(Get,Graph(),kind,targetOwner,targetID,targetVertex)
     local evaluation=R.EvaluateRiverAttack(source,target)
     if not evaluation.allowed then Message("DENIED: "..evaluation.reason); return false end
+    if evaluation.cityMelee then return RiverCityMelee(source,target) end
     if evaluation.retreat then return ForceAdmiralRetreat(source,target) end
     Set("COMBAT_RETREAT",nil)
     if evaluation.melee then return RiverMelee(source,target) end
@@ -603,7 +721,8 @@ local function RiverShotTarget(kind, targetOwner, targetID, targetVertex)
             end
         end
     end
-    SS("ATTACKS", S("ATTACKS") - 1); SS("MOVES", 0)
+    SS("ATTACKS",evaluation.attacksAfter);SS("MOVES",evaluation.movesAfter)
+    SS("ATTACKED_TURN",Game.GetCurrentGameTurn())
     local xp = Parameter("EXPERIENCE_COMBAT_RANGED") + Parameter("EXPERIENCE_COMBAT_ATTACKER_BONUS")
     local killed = false
     if kind == "CITY" then
@@ -639,6 +758,9 @@ local function RiverShotTarget(kind, targetOwner, targetID, targetVertex)
         end
     end
     SS("XP", S("XP") + xp)
+    if killed and target.naval and source.promotions.PROMOTION_BOARDING then
+        Players[source.owner]:GetTreasury():ChangeGoldBalance(R.BoardingGold(target.baseStrength))
+    end
     Set("COMBAT_TARGET_NAME",target.name);Set("COMBAT_DAMAGE",damage)
     Set("COMBAT_CAPTURED",captured)
     print("[RN PLAYER COMBAT] target="..kind..":"..targetOwner..":"..targetID.." vertex="..S("VERTEX")
@@ -683,10 +805,7 @@ local function ClearPlayerCaps(playerID)
             else object=player:GetUnits():FindID(entry.id) end
             if object~=nil and object:GetID()==entry.id then
                 if entry.kind=="CITY" then Map.GetPlot(object:GetX(),object:GetY()):SetProperty("RN_AQ_CITY_SPENT",0)
-                else
-                    local count=object:GetAbility():GetAbilityCount("ABILITY_RN_AQ_SPENT_1")
-                    if count>0 then object:GetAbility():ChangeAbilityCount("ABILITY_RN_AQ_SPENT_1",-count) end
-                end
+                else SetSpentAttacks(object,0) end
             end
         end
     end
@@ -717,7 +836,7 @@ local function ReserveShoreShot(source,object,serial,ai)
     else
         Set("P_SHORE_MOVES",source.moves);Set("P_SHORE_REMAINING",source.attacks)
         Set("P_SHORE_ACTOR_DAMAGE",object:GetDamage())
-        object:GetAbility():ChangeAbilityCount("ABILITY_RN_AQ_SPENT_1",1)
+        SetSpentAttacks(object,ai and 1 or source.capacity-source.attacks+1)
     end
     RememberPlayerActor(source.kind,object)
     print("[RN PLAYER SHORE] PREPARE source="..source.kind..":"..owner..":"..source.id
@@ -771,18 +890,18 @@ local function FinishPlayerShore(owner,params)
             or (not ai and (source.moves~=Get("P_SHORE_MOVES") or source.attacks~=Get("P_SHORE_REMAINING"))) then
             Halt("岸军同步前实际状态改变");return
         end
-        if ai then
-            if source.attacks~=0 or object:GetAbility():GetAbilityCount("ABILITY_RN_AQ_SPENT_1")~=1 then
-                Halt("AI回合刷新未消费预占的原版攻击额度");return
-            end
-        else UnitManager.RestoreUnitAttacks(object) end
+        if not ai then UnitManager.RestoreUnitAttacks(object) end
         print("[RN PLAYER SHORE] UNIT_COUNTER owner="..owner.." id="..id.." remaining="..object:GetAttacksRemaining())
-        if object:GetAttacksRemaining()~=0 or object:GetMovesRemaining()~=source.moves then
+        local expected=ai and source.capacity-1 or Get("P_SHORE_REMAINING")-1
+        if object:GetAttacksRemaining()~=expected
+            or object:GetMovesRemaining()~=source.moves then
             Halt("己方岸军真实攻击次数同步未通过");return
         end
     end
     if kind=="UNIT" then
-        object:ChangeMovesRemaining(-object:GetMovesRemaining())
+        if not source.moveAfterAttack and object:GetAttacksRemaining()==0 then
+            object:ChangeMovesRemaining(-object:GetMovesRemaining())
+        end
         if UnitManager.RN_RecordRiverAttack~=nil and UnitManager.RN_RecordRiverAttack(owner,id)~=0 then
             Halt("原生射击治疗资格同步失败");return
         end
@@ -795,6 +914,9 @@ local function FinishPlayerShore(owner,params)
         local xp=Parameter("EXPERIENCE_COMBAT_RANGED")+Parameter("EXPERIENCE_COMBAT_ATTACKER_BONUS")
         if killed then xp=xp+Parameter("EXPERIENCE_KILL_BONUS") end
         object:GetExperience():ChangeExperience(xp)
+        if killed and R.UnitPromotion(object,"PROMOTION_BOARDING") then
+            Players[owner]:GetTreasury():ChangeGoldBalance(R.BoardingGold(target.combat))
+        end
     end
     object:SetProperty("RN_E2_CUSTOM",source.custom+1)
     if killed then RiverDeath() end
@@ -837,19 +959,27 @@ local function BestOrdinaryShot(owner,best)
     end
     return best
 end
+local function HealRiverShip(turn)
+    local damage=S("DAMAGE")
+    if damage<=0 or S("MOVED_TURN")==turn then return end
+    local promotions=R.StoredPromotions(Get)
+    if not promotions or (S("ATTACKED_TURN")==turn and not promotions.PROMOTION_DECK_CREWS) then return end
+    local unitType=S("UNIT_TYPE")
+    local resource=GameInfo.Units_XP2 and GameInfo.Units_XP2[unitType]
+    local resourceType=resource and resource.ResourceMaintenanceType
+    if resourceType and Players[Get("OWNER")]:GetResources():GetResourceAmount(resourceType)
+        < Parameter("STRATEGIC_RESOURCE_MINIMUM_FOR_UNIT_HEALING") then return end
+    local healing=R.RiverHealing(unitType,Get("OWNER"),Vertex(),promotions)
+    if healing>0 then SS("DAMAGE",math.max(0,damage-healing)) end
+end
 local function OnTurn(id)
     if Get("INITIALIZED") ~= true or Get("HALTED") then return end
     if Get("PENDING") ~= nil then Halt("河船行动尚未完成时进入下一回合");return end
     if id~=Get("OWNER") then return end
     local unit = Ship()
-    if unit ~= nil then
-        for slot=1,2 do
-            local name="ABILITY_RN_AQ_SPENT_"..slot
-            local count=unit:GetAbility():GetAbilityCount(name)
-            if count>0 then unit:GetAbility():ChangeAbilityCount(name,-count) end
-        end
-    end
+    if unit~=nil then SetSpentAttacks(unit,0) end
     if S("TURN") ~= Game.GetCurrentGameTurn() then
+        if S("PHASE")=="RIVER" and S("TURN")~=nil then HealRiverShip(S("TURN")) end
         SS("TURN",Game.GetCurrentGameTurn())
         if S("PHASE") == "RIVER" then
             local _,extra=R.RiverAdmiralBonus(Get,Graph())
@@ -878,7 +1008,7 @@ local function EnemyRiverShot()
         local plot=Map.GetPlotByIndex(id)
         if plot:IsWater() then
             for _,unit in ipairs(Units.GetUnitsInPlot(plot:GetX(),plot:GetY())) do
-                if unit:GetOwner()~=Get("OWNER") and R.SeaCombatUnit(unit) then
+                if unit:GetOwner()~=Get("OWNER") and R.SeaShip(unit) then
                     Compare("UNIT",unit:GetOwner(),unit:GetID())
                 end
             end
@@ -892,7 +1022,7 @@ local function EnemyRiverShot()
 end
 
 -- Seek a legal shot from a reachable vertex using the same rules as execution.
-local function AIReachableShot(owner,from,unitType,moves,range,read,sea)
+local function AIReachableShot(owner,from,unitType,moves,range,read,sea,moveBudget)
     local river,mouths=Graph(),R.Mouths(Get)
     local visibility,diplomacy=PlayersVisibility[owner],Players[owner]:GetDiplomacy()
     local queue,cost={from},{[from]=0}
@@ -912,25 +1042,43 @@ local function AIReachableShot(owner,from,unitType,moves,range,read,sea)
                     or (sea~=nil and Map.GetPlotDistance(sea,index)<=range) then return end
                 local source,target=R.ReadRiverAttack(State,river,kind,other,object:GetID())
                 local result=R.EvaluateRiverAttack(source,target)
-                if not result.allowed or result.minimum<=0 then return end
-                local better=best==nil or result.minimum>best.damage
-                if best and result.minimum==best.damage then
+                if not result.allowed then return end
+                local damage=result.minimum
+                if result.cityMelee then
+                    -- Rank eligible cities here; the engine still resolves the actual hit.
+                    local strength=R.Wounded(source.combat,source.damage,source.maximum)
+                    damage=R.DamageAt(strength,target.defense,0)
+                end
+                if damage<=0 then return end
+                local better=best==nil or damage>best.damage
+                if best and damage==best.damage then
                     better=spent<best.cost or (spent==best.cost and vertex<best.vertex)
                 end
                 if better then
-                    best={kind=kind,owner=other,id=object:GetID(),vertex=vertex,cost=spent,damage=result.minimum}
+                    best={kind=kind,owner=other,id=object:GetID(),vertex=vertex,cost=spent,damage=damage}
                 end
             end
             if range==0 then
-                for id=1,F.Count() do
-                    local defender=F.Get(id,"OWNER")
-                    local at=RN_RiverGraph.VertexID(F.Get(id,"S_VERTEX"))
-                    if defender~=nil and defender~=owner and F.Get(id,"S_PHASE")=="RIVER" then
-                        local source,target=R.ReadRiverAttack(State,river,"RIVER",defender,id,at)
-                        local result=R.EvaluateRiverAttack(source,target)
-                        if result.allowed and result.minimum>0 and (not best or result.minimum>best.damage) then
-                            best={kind="RIVER",owner=defender,id=id,vertex=vertex,
-                                targetVertex=at,cost=spent,damage=result.minimum}
+                if sea==nil then
+                    for id=1,F.Count() do
+                        local defender=F.Get(id,"OWNER")
+                        local at=RN_RiverGraph.VertexID(F.Get(id,"S_VERTEX"))
+                        if defender~=nil and defender~=owner and F.Get(id,"S_PHASE")=="RIVER" then
+                            local source,target=R.ReadRiverAttack(State,river,"RIVER",defender,id,at)
+                            local result=R.EvaluateRiverAttack(source,target)
+                            if result.allowed and result.minimum>0 and (not best or result.minimum>best.damage) then
+                                best={kind="RIVER",owner=defender,id=id,vertex=vertex,
+                                    targetVertex=at,cost=spent,damage=result.minimum}
+                            end
+                        end
+                    end
+                end
+                if ExposedMembers.RN_CityMeleeReady and R.RiverCityMeleeType(unitType) then
+                    for _,index in ipairs(river.vertices[vertex].plots) do
+                        if visibility:IsVisible(index) then
+                            local plot=Map.GetPlotByIndex(index)
+                            local city=Cities.GetCityInPlot(plot:GetX(),plot:GetY())
+                            if city then Consider("CITY",city,index) end
                         end
                     end
                 end
@@ -947,14 +1095,14 @@ local function AIReachableShot(owner,from,unitType,moves,range,read,sea)
                         if city then Consider("CITY",city,index) end
                     end
                     for _,unit in ipairs(Units.GetUnitsInPlot(plot:GetX(),plot:GetY())) do
-                        if R.SeaCombatUnit(unit) or unit:GetType()==GameInfo.Units.UNIT_CROSSBOWMAN.Index then
+                        if R.SeaShip(unit) or unit:GetType()==GameInfo.Units.UNIT_CROSSBOWMAN.Index then
                             Consider("UNIT",unit,index)
                         end
                     end
                 end
             end
         end
-        if spent+R.EdgeCost<moves then
+        if spent+R.EdgeCost<moves and (moveBudget==nil or spent+R.EdgeCost<=moveBudget) then
             for _,key in ipairs(river.vertices[vertex].edges) do
                 local edge=river.edges[key]
                 local nextVertex=edge.a==vertex and edge.b or edge.a
@@ -985,9 +1133,10 @@ end
 local function AINavigateRiver()
     if EnemyRiverShot() then return end
     local owner,unitType,moves=Get("OWNER"),S("UNIT_TYPE"),S("MOVES")
+    local moveBudget=R.RiverMoveBudget(Get)
     local from,range=S("VERTEX"),S("RANGE")
     local target
-    target=AIReachableShot(owner,from,unitType,moves,range,Get)
+    target=AIReachableShot(owner,from,unitType,moves,range,Get,nil,moveBudget)
     if target then
         if from~=target.vertex then
             Move(target.vertex)
@@ -997,6 +1146,7 @@ local function AINavigateRiver()
         RiverShotTarget(target.kind,target.owner,target.id,target.targetVertex)
         return
     end
+    if moveBudget==0 then return end
     if UnitManager.RN_RestoreRiverShip==nil or not R.ExitTypeReady(UnitManager,unitType) then return end
     local river,mouths=Graph(),R.Mouths(Get)
     local best
@@ -1059,20 +1209,22 @@ local function AINavigateFromSea(owner)
         local unitType=definition.UnitType
         local origin=(range>0 or R.RiverMeleeType(unitType)) and R.EntryType(unitType) and Map.GetPlot(unit:GetX(),unit:GetY())
         local city=origin and R.RiverCity(river,origin,owner) and R.CityShipType(unitType)
-        if origin and (city or (range>0 and origin:IsWater())) and unit:GetAttacksRemaining()==1
+        local canSeekFromSea=range>0 or (ExposedMembers.RN_CityMeleeReady and R.RiverCityMeleeType(unitType))
+        if origin and (city or (canSeekFromSea and origin:IsWater())) and unit:GetAttacksRemaining()>0
             and unit:GetMovementMovesRemaining()>0 and R.EntryUnit(unit)
             and R.ExitTypeReady(UnitManager,definition.UnitType) then
             local nativeID,sea=unit:GetID(),origin:GetIndex()
             local level=UnitManager.RN_GetUnitLevel(owner,nativeID)
             local slot=F.EntryID(owner,nativeID)
             local status=F.Get(slot,"S_PHASE")
-            if level==1 and status~="EXIT" and not F.Get(slot,"HALTED") and F.Get(slot,"PENDING")==nil
+            if level and status~="EXIT" and not F.Get(slot,"HALTED") and F.Get(slot,"PENDING")==nil
                 and F.Get(slot,"RN_AI_EXIT_TURN")~=Game.GetCurrentGameTurn() then
                 local formation=unit:GetMilitaryFormation()
-                local stats={OWNER=owner,S_PHASE="RIVER",S_UNIT_TYPE=unitType,
-                    S_ATTACKS=1,S_DAMAGE=unit:GetDamage(),S_COMBAT=unit:GetCombat(),
+                local promotions,promotionCount=Promotions(unit)
+                local stats={OWNER=owner,S_PHASE="RIVER",S_UNIT_TYPE=unitType,S_LEVEL=level,
+                    S_ATTACKS=unit:GetAttacksRemaining(),S_DAMAGE=unit:GetDamage(),S_COMBAT=unit:GetCombat(),
                     S_MAX_DAMAGE=unit:GetMaxDamage(),S_RANGED=unit:GetRangedCombat(),S_RANGE=range,
-                    S_PROMOTION_COUNT=0,S_FORMATION=formation,BASE_FORMATION=formation}
+                    S_PROMOTION_COUNT=promotionCount,S_PROMOTIONS=promotions,S_FORMATION=formation,BASE_FORMATION=formation}
                 local function Read(key) return stats[key] end
                 local function Prefer(entry,attack,distance,step,mouth)
                     if attack==nil then return end
@@ -1083,7 +1235,7 @@ local function AINavigateFromSea(owner)
                     end
                     if better then
                         best={unit=unit,id=nativeID,slot=slot,sea=sea,mouth=mouth,entry=entry,
-                            distance=distance,step=step,attack=attack}
+                            distance=distance,step=step,attack=attack,level=level}
                     end
                 end
                 if city then
@@ -1132,12 +1284,13 @@ local function AINavigateFromSea(owner)
         return
     end
     WithShip(best.slot,function()
-        Enter({NativeUnitID=best.id,NativeLevel=1,Vertex=best.entry},owner)
+        Enter({NativeUnitID=best.id,NativeLevel=best.level,Vertex=best.entry},owner)
         if S("PHASE")=="RIVER" and Get("DELETED_ID")==best.id then
             print("[RN AI NAVIGATION] enter owner="..owner.." native="..best.id.." vertex="..S("VERTEX"))
             if S("VERTEX")~=best.attack.vertex then Move(best.attack.vertex) end
             if S("VERTEX")==best.attack.vertex then
                 RiverShotTarget(best.attack.kind,best.attack.owner,best.attack.id,best.attack.targetVertex)
+                if S("PHASE")=="RIVER" and S("ATTACKS")>0 and S("ATTACKS")<S("MAX_ATTACKS") then AINavigateRiver() end
             end
         end
     end)
@@ -1164,24 +1317,28 @@ local function CoastalRaid(owner,params)
     if params.Serial~=serial then return end
     Set("COMBAT_ACK",serial);Set("COMBAT_OK",false)
     if Get("PENDING")~=nil or Get("HALTED") or not Players[owner]:IsTurnActive()
-        or not R.CorsairCanRaid(Get) or UnitManager.RN_CoastalRaidRiver==nil then
+        or not R.RaiderCanRaid(Get) or UnitManager.RN_CoastalRaidRiver==nil then
         Message("DENIED: 当前无法执行河上沿岸劫掠");return
     end
     local plot=R.CorsairRaidPlot(owner,Graph().vertices[S("VERTEX")],params.Actor)
     if plot==nil then Message("DENIED: 目标必须是可见、无人占位的敌方相邻岸上改良设施");return end
     local oldMoves,oldDamage=S("MOVES"),S("DAMAGE")
     local definition=GameInfo.Units[S("UNIT_TYPE")]
+    local promotions=R.StoredPromotions(Get)
+    local loot=promotions and promotions.PROMOTION_LOOT and GameInfo.UnitPromotions.PROMOTION_LOOT.Index or -1
     local result,rawMoves,damage,remains=UnitManager.RN_CoastalRaidRiver(owner,definition.Index,
-        plot:GetX(),plot:GetY(),oldMoves,oldDamage)
+        plot:GetX(),plot:GetY(),oldMoves,oldDamage,loot)
     if result~=257 or not plot:IsImprovementPillaged() then
         if plot:IsImprovementPillaged() or remains==1 then Halt("沿岸劫掠未完整结算")
         else Message("DENIED: 原版沿岸劫掠未执行") end
         return
     end
-    if remains~=0 or rawMoves~=oldMoves*256 or damage<0 or damage>S("MAX_DAMAGE") then
+    if remains~=0 or rawMoves<0 or rawMoves>oldMoves*256 or rawMoves%256~=0
+        or damage<0 or damage>S("MAX_DAMAGE") then
         Halt("沿岸劫掠原生状态异常");return
     end
-    SS("DAMAGE",damage);Set("COMBAT_OK",true)
+    SS("DAMAGE",damage);SS("MOVES",rawMoves/256);SS("MOVED_TURN",Game.GetCurrentGameTurn())
+    Set("COMBAT_OK",true)
     Message("RAID 地块="..plot:GetIndex().." 伤害="..oldDamage.."→"..damage
         .." 移动="..oldMoves.." 攻击余次="..S("ATTACKS"))
 end
@@ -1195,7 +1352,7 @@ local function PlayerRiverAirAttack(owner,params)
     local old=S("DAMAGE")
     local definition=GameInfo.Units[S("UNIT_TYPE")]
     local hit,_,modifier,damage,remaining,xp=UnitManager.RN_ResolveRiverAirCombat(owner,plane:GetID(),
-        Get("OWNER"),definition.Index,attack.tile:GetX(),attack.tile:GetY(),old,attack.promotion)
+        Get("OWNER"),definition.Index,attack.tile:GetX(),attack.tile:GetY(),old,attack.promotion,attack.formation)
     if hit==nil then Message("DENIED: 原版空袭未能开始");return end
     if damage~=math.min(S("MAX_DAMAGE"),old+hit) or (remaining>=0 and remaining~=attack.attacksAfter) then
         Halt("原版空袭返回的伤害或攻击额度不一致");return
@@ -1234,6 +1391,11 @@ local function Request(owner, params)
     elseif params.Action == "retire" then StageAdmiralRetirement(owner)
     elseif params.Action == "finish" then
         Finish()
+    elseif params.Action == "delete" then
+        if S("PHASE")=="RIVER" and Players[owner]:IsTurnActive()
+            and GameInfo.Units[S("UNIT_TYPE")].FormationClass=="FORMATION_CLASS_NAVAL" then
+            RiverDeath(false, "已删除河船")
+        end
     elseif params.Action == "skip" then
         if S("PHASE")~="RIVER" or not Players[owner]:IsTurnActive() then Message("DENIED: 当前不能略过河船");return end
         SS("SKIP_TURN",Game.GetCurrentGameTurn());Message("河船本回合已略过；移动与攻击余额未改变，可重新选中行动")
@@ -1269,8 +1431,9 @@ local function OnCombat(result)
     end
     if object:GetProperty("RN_E2_TURN")~=Game.GetCurrentGameTurn() then ResetLedger(object) end
     object:SetProperty("RN_E2_NATIVE",object:GetProperty("RN_E2_NATIVE")+1)
+    local capacity=key=="SEA" and R.AttackLimit(object) or 1
     if (fixed or object:GetProperty("RN_E2_CUSTOM")>0)
-        and object:GetProperty("RN_E2_NATIVE")+object:GetProperty("RN_E2_CUSTOM")>1 then Halt(key.."合计攻击超额") end
+        and object:GetProperty("RN_E2_NATIVE")+object:GetProperty("RN_E2_CUSTOM")>capacity then Halt(key.."合计攻击超额") end
     print("[RN E2] NATIVE_COMBAT "..key.." owner="..attacker.player.." id="..object:GetID()
         .." native="..object:GetProperty("RN_E2_NATIVE"))
     return true
@@ -1313,7 +1476,11 @@ local function FinishFleetTurn(player)
         if F.Get(id,"OWNER")==player and F.Get(id,"S_PHASE")=="RIVER"
             and F.Get(id,"PENDING")==nil and not F.Get(id,"HALTED")
             and F.Get(id,"S_MOVES")>0 and (F.Get(id,"S_RANGE")>0 or R.RiverMeleeType(F.Get(id,"S_UNIT_TYPE"))) then
-            WithShip(id,AINavigateRiver)
+            WithShip(id,function()
+                local before=S("ATTACKS")
+                AINavigateRiver()
+                if S("PHASE")=="RIVER" and S("ATTACKS")>0 and S("ATTACKS")<before then AINavigateRiver() end
+            end)
             if F.Get(id,"S_PHASE")=="SEA" then
                 Game:SetProperty(F.Key(id,"RN_AI_EXIT_TURN"),Game.GetCurrentGameTurn())
             end

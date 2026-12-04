@@ -92,10 +92,10 @@ function RN_CombatInput.Create(c)
                 text=text.."[NEWLINE]预计伤害："..e.minimum.."–"..e.maximum
                     .."[NEWLINE]预计反伤："..e.recoilMinimum.."–"..e.recoilMaximum
                     .."[NEWLINE]攻击后：移动0，攻击余次"..e.attacksAfter
-            else
+            elseif not e.cityMelee then
                 text=text.."[NEWLINE]预计伤害："..e.minimum.."–"..e.maximum
                     ..(actor~=nil and actor.kind=="CITY" and "[NEWLINE]攻击后：城防射击余次0"
-                        or "[NEWLINE]攻击后：移动0，攻击余次"..e.attacksAfter)
+                        or "[NEWLINE]攻击后：移动"..e.movesAfter.."，攻击余次"..e.attacksAfter)
                     .."[NEWLINE]远程射击无即时反击"
             end
         else text=text.."[NEWLINE]"..e.reason end
@@ -148,8 +148,10 @@ function RN_CombatInput.Create(c)
         if vertex==nil then return end
         local visible,vis={},PlayersVisibility[Game.GetLocalPlayer()]
         local ranged=c.Get("S_RANGE")>0
-        for id in pairs(ranged and R.RiverCoverage(vertex,c.Get("S_RANGE")) or {}) do
-            if vis:IsRevealed(id) then visible[#visible+1]=id end
+        local cityMelee=ExposedMembers.RN_CityMeleeReady and R.RiverCityMeleeType(c.Get("S_UNIT_TYPE"))
+        local plots=ranged and R.RiverCoverage(vertex,c.Get("S_RANGE")) or cityMelee and R.RiverCoverage(vertex,1) or {}
+        for id in pairs(plots) do
+            if ranged and vis:IsRevealed(id) then visible[#visible+1]=id end
             for _,target in ipairs(Pick(id)) do
                 local e=Evaluate(target)
                 if e.allowed then
@@ -190,7 +192,7 @@ function RN_CombatInput.Create(c)
     local function BeginRaid()
         if raiding then api.Cancel();return end
         local owner=Game.GetLocalPlayer()
-        if not c.Selected() or not R.CorsairCanRaid(c.Get) or not ExposedMembers.RN_CorsairRaidReady
+        if not c.Selected() or not R.RaiderCanRaid(c.Get) or not ExposedMembers.RN_CorsairRaidReady
             or pending~=nil or c.Get("PENDING")~=nil or c.ExitBusy()
             or not Players[owner]:IsTurnActive() then return end
         c.Route().Clear();actor=nil;raiding=true;active,choosing=true,false

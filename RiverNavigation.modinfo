@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
-<Mod id="d8b38cb9-9e24-4a7a-b5e4-fbf509d063ad" version="64">
+<Mod id="d8b38cb9-9e24-4a7a-b5e4-fbf509d063ad" version="81">
   <Properties>
     <Name>LOC_RN_MOD_NAME</Name>
     <Teaser>LOC_RN_MOD_TEASER</Teaser>
@@ -64,6 +64,7 @@
       <File>Shared/RN_VertexSight.lua</File>
       <File>Shared/RN_RiverGraph.lua</File>
       <File>UI/RN_NavigationText.lua</File>
+      <File>UI/ToolTipLoader_RN_NavalProduction.lua</File>
       <File>Shared/RN_RiverData.lua</File>
     </ImportFiles>
     <AddGameplayScripts id="RN_OrdinaryRiverData" criteria="GatheringStorm">
@@ -113,13 +114,12 @@
         <LuaReplace>UI/RN_ActionPanel.lua</LuaReplace>
       </Properties>
     </ReplaceUIScript>
-    <ReplaceUIScript id="RN_PlotToolTip" criteria="GatheringStorm">
+    <AddUserInterfaces id="RN_RiverTooltip" criteria="GatheringStorm">
       <Properties>
-        <LoadOrder>1200</LoadOrder>
-        <LuaContext>PlotToolTip</LuaContext>
-        <LuaReplace>UI/RN_PlotToolTip.lua</LuaReplace>
+        <Context>InGame</Context>
       </Properties>
-    </ReplaceUIScript>
+      <File>UI/RN_RiverTooltip.xml</File>
+    </AddUserInterfaces>
     <ImportFiles id="RN_RoutePreviewFiles" criteria="GatheringStorm">
       <File>UI/RN_RoutePreview.lua</File>
       <File>UI/RN_CombatInput.lua</File>
@@ -142,6 +142,7 @@
     <File>Data/NavalRequirements.sql</File>
     <File>Shared/RN_RiverGraph.lua</File>
     <File>UI/RN_NavigationText.lua</File>
+    <File>UI/ToolTipLoader_RN_NavalProduction.lua</File>
     <File>UI/RN_UnitPanel.lua</File>
     <File>Text/RiverNavigation.xml</File>
     <File>Data/AttackQuota.sql</File>
@@ -154,7 +155,8 @@
     <File>Assets/RouteOriginal/RN_Original_MovePip_Invalid.dds</File>
     <File>UI/RN_RoutePreview.lua</File>
     <File>UI/RN_WorldInput.lua</File>
-    <File>UI/RN_PlotToolTip.lua</File>
+    <File>UI/RN_RiverTooltip.lua</File>
+    <File>UI/RN_RiverTooltip.xml</File>
     <File>Shared/RN_RiverData.lua</File>
     <File>Gameplay/RN_OrdinaryRiverData.lua</File>
   </Files>

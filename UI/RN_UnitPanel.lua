@@ -6,6 +6,7 @@ include "RN_FleetState"
 local RN_BaseView = View
 local RN_RiverSelected = false
 local RN_RiverShipID = 1
+local RN_RiverDeletePending = false
 local function RN_Get(key)
     return RN_FleetState.Get(RN_RiverShipID, key)
 end
@@ -18,6 +19,17 @@ local function RN_ClearRiverSelection()
     RN_RiverSelected = false
     Controls.SelectionPanelUnitPortrait:SetDisabled(false)
     LuaEvents.RN_E2_RiverSelectionChanged(false)
+end
+local function RN_ConfirmRiverDelete(shipID, unitName)
+    if RN_RiverDeletePending then return end
+    RN_RiverDeletePending = true
+    local popup = PopupDialogInGame:new("UnitPanelPopup")
+    popup:ShowYesNoDialog(Locale.Lookup("LOC_HUD_UNIT_PANEL_ARE_YOU_SURE_DELETE", unitName),
+        function()
+            RN_RiverDeletePending = false
+            LuaEvents.RN_E2_DeleteRiverShip(shipID)
+        end,
+        function() RN_RiverDeletePending = false end)
 end
 function View(data)
     if not data.RN_E2River then RN_ClearRiverSelection() end
@@ -107,15 +119,15 @@ local function RN_ReadRiverData()
     end
     -- Reuse the original Move To action and icon. Its callback only changes
     -- interface mode and does not require a native Unit object.
-    data.Actions={MOVE={},ATTACK={},INPLACE={},BUILD={},SPECIFIC={},
-        displayOrder={primaryArea={"SPECIFIC","MOVE","ATTACK","INPLACE"},secondaryArea={}}}
+    data.Actions={MOVE={},ATTACK={},INPLACE={},BUILD={},SPECIFIC={},SECONDARY={},
+        displayOrder={primaryArea={"SPECIFIC","MOVE","ATTACK","INPLACE"},secondaryArea={"SECONDARY"}}}
     local move=GameInfo.UnitOperations["UNITOPERATION_MOVE_TO"]
     local attack=GameInfo.UnitOperations["UNITOPERATION_RANGE_ATTACK"]
     local skip=GameInfo.UnitOperations["UNITOPERATION_SKIP_TURN"]
     local status={action="state"};LuaEvents.RN_E2_CombatInput(status)
     local locked=RN_Get("PENDING")~=nil or status.busy==true or RN_Get("HALTED")==true
         or not Players[Game.GetLocalPlayer()]:IsTurnActive()
-    AddActionToTable(data.Actions,move,locked or RN_S("MOVES")<=0,
+    AddActionToTable(data.Actions,move,locked or RN_E2Rules.RiverMoveBudget(RN_Get)<=0,
         Locale.Lookup(move.Description),move.Hash,function(_,_,mode)
             if mode==InterfaceModeTypes.MOVE_TO then LuaEvents.RN_E2_CancelMode()
             else LuaEvents.RN_E2_BeginRiverMove() end
@@ -128,9 +140,9 @@ local function RN_ReadRiverData()
                 else LuaEvents.RN_E2_BeginAttack() end
             end)
     end
-    if RN_S("UNIT_TYPE")=="UNIT_OTTOMAN_BARBARY_CORSAIR" and ExposedMembers.RN_CorsairRaidReady then
+    if definition.PromotionClass=="PROMOTION_CLASS_NAVAL_RAIDER" and ExposedMembers.RN_CorsairRaidReady then
         local raid=GameInfo.UnitOperations["UNITOPERATION_COASTAL_RAID"]
-        AddActionToTable(data.Actions,raid,locked or RN_S("MOVES")<=0,
+        AddActionToTable(data.Actions,raid,locked or not RN_E2Rules.RaiderCanRaid(RN_Get),
             Locale.Lookup(raid.Description).."[NEWLINE]选择相邻岸上改良设施",raid.Hash,
             function() LuaEvents.RN_E2_BeginCoastalRaid() end)
     end
@@ -144,6 +156,12 @@ local function RN_ReadRiverData()
     end
     AddActionToTable(data.Actions,skip,locked,Locale.Lookup(skip.Description),skip.Hash,
         function() LuaEvents.RN_E2_SkipRiverShip() end)
+    if definition.FormationClass=="FORMATION_CLASS_NAVAL" then
+        local command=GameInfo.UnitCommands.UNITCOMMAND_DELETE
+        local id=RN_RiverShipID
+        AddActionToTable(data.Actions,command,locked,Locale.Lookup(command.Description),command.Hash,
+            function() RN_ConfirmRiverDelete(id, definition.Name) end)
+    end
     return data
 end
 
@@ -159,7 +177,7 @@ end
 function OnShowCombat(showCombat)
     if not RN_RiverSelected then return RN_BaseOnShowCombat(showCombat) end
     for _, id in ipairs({"CombatPreview_CombatStat", "CombatPreviewBanners", "EnemyUnitPanel", "CombatBreakdownPanel",
-        "BuildActionsPanel", "ExpandSecondaryActionGrid"}) do Controls[id]:SetHide(true) end
+        "BuildActionsPanel"}) do Controls[id]:SetHide(true) end
     Controls.UnitListPopup:SetHide(false)
     Controls.PromotionBanner:SetHide(#GetSubjectData().CurrentPromotions == 0)
 end

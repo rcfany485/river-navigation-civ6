@@ -12,7 +12,10 @@ function RN_RoutePreview.Create(c)
     local ownExitIssued, ownExitFinishIssued, ownEntryIssued = false, false, false
     local carrierExitWait = 0
     local api = {}
-    local function Visibility() return PlayersVisibility[Game.GetLocalPlayer()] end
+    local function Visibility()
+        local player=Game and Game.GetLocalPlayer()
+        if player~=nil and player>=0 then return PlayersVisibility[player] end
+    end
     local function Known(edge) return R.KnownEdge(edge, Visibility()) end
     local function NativeEntryUnit()
         local unit = UI.GetHeadSelectedUnit()
@@ -32,14 +35,14 @@ function RN_RoutePreview.Create(c)
         return unit
     end
     local function Source()
-        if c.Graph()==nil or Game.GetLocalPlayer()<0 then return nil end
+        if c.Graph()==nil or Visibility()==nil then return nil end
         if c.ExitBusy() then return nil end
         if c.CombatActive() then return nil end
         if not Players[Game.GetLocalPlayer()]:IsTurnActive() then return nil end
         if c.Get("PENDING") ~= nil or c.Get("HALTED") == true then return nil end
-        if c.ShipSelected() and c.Get("S_PHASE") == "RIVER" then return "RIVER", c.Get("S_MOVES") end
+        if c.ShipSelected() and c.Get("S_PHASE") == "RIVER" then return "RIVER", R.RiverMoveBudget(c.Get) end
         local unit = NativeEntryUnit()
-        if unit ~= nil then return "SEA", unit:GetMovesRemaining() end
+        if unit ~= nil then return "SEA", unit:GetMovementMovesRemaining() end
     end
     function api.Clear()
         if drawn then
@@ -88,7 +91,9 @@ function RN_RoutePreview.Create(c)
         UILens.ClearLayerHexes(layer)
         UILens.SetActive("RNRouteSample")
         UILens.ToggleLayerOn(layer)
-        for _,id in ipairs(route.points) do Pip(id,IsVisible(id) and "Known" or "Fog") end
+        for _,id in ipairs(route.points) do
+            if not route.blocked or id~=route.goal then Pip(id,IsVisible(id) and "Known" or "Fog") end
+        end
         if #route.points==0 and not route.blocked then Pip(route.goal,"Fog") end
         drawn=true
     end
@@ -137,7 +142,7 @@ function RN_RoutePreview.Create(c)
         local sea=seas[goal]
         if phase==nil or (sea~=nil and phase~="RIVER") then api.Clear();return end
         local plot
-        if phase=="SEA" or (sea~=nil and sea.city) then
+        if phase=="SEA" or sea~=nil then
             plot=Map.GetPlotByIndex(sea and sea.plotID or c.Get("SEA"))
         end
         local cityTransfer=R.RiverCity(graph,plot,c.Get("OWNER"))
@@ -162,16 +167,23 @@ function RN_RoutePreview.Create(c)
         end)
         plan=plan or geometry
         api.Clear()
-        route={goal=goal,points={},phase=phase}
+        route={goal=goal,points={},phase=phase,reason=reason,moves=moves,cost=plan and plan.cost}
         if plan~=nil then
             if plan.mouth~=nil then c.SetConnection(plan.mouth,plan.sea) end
             for _,id in ipairs(plan.vertices) do route.points[#route.points+1]=id end
             if phase=="SEA" then table.insert(route.points,1,R.Ordinary and ("SEA_"..c.Get("SEA")) or "SEA") end
             if sea~=nil then route.points[#route.points+1]=goal end
-            local sightOK=R.MovementSight(graph,plan,unitType)
+            local native=phase=="SEA" and NativeEntryUnit() or nil
+            local sight=native and R.UnitSight(native) or c.Get("S_SIGHT")
+            local sightOK,sightReason=R.MovementSight(graph,plan,unitType,sight)
             route.allowed=reason==nil and sightOK
-            if cityTransfer and sea~=nil and not R.ExitSeaAvailable(plot,c.Get("OWNER"),unitType,true) then
-                route.allowed,route.blocked=false,true
+            route.reason=reason or sightReason
+            if sea~=nil then
+                if route.allowed and not R.ExitSeaAvailable(plot,c.Get("OWNER"),unitType,cityTransfer) then
+                    route.allowed=false
+                    route.reason="目的格有占位或无法通行"
+                end
+                route.blocked=not route.allowed
             end
         else
             route.blocked=c.Occupied(goal) or (from~=nil and KnownFailureIsComplete(from))
@@ -184,7 +196,16 @@ function RN_RoutePreview.Create(c)
             return
         end
         Preview(goal)
-        if route==nil or not route.allowed then return end
+        if route==nil then return end
+        if not route.allowed then
+            local landing=seas[goal]
+            if landing~=nil then
+                print("[RN EXIT INPUT] DENIED vertex="..tostring(c.Get("S_VERTEX")).." plot="..landing.plotID
+                    .." moves="..tostring(route.moves).." cost="..tostring(route.cost)
+                    .." reason="..tostring(route.reason))
+            end
+            return
+        end
         local action=seas[goal]~=nil and "exit" or (route.phase=="SEA" and "enter" or "move")
         if action=="enter" and R.Ordinary and (SimUnitSystem.RN_SetExitVisual==nil
             or not R.ExitTypeReady(SimUnitSystem,c.Get("S_UNIT_TYPE"))) then
@@ -225,7 +246,7 @@ function RN_RoutePreview.Create(c)
             ..":"..tostring(c.Get("SHIP_ID"))..":"..tostring(c.Get("OWNER"))) or "none"
         if selection==lastSelection and not force then return end
         if selection~=lastSelection then api.Clear();lastSelection=selection end
-        local graph,owner=c.Graph(),c.Get("OWNER")
+        local graph,owner,visibility=c.Graph(),c.Get("OWNER"),Visibility()
         local sourceCity=phase=="SEA" and R.RiverCity(graph,Map.GetPlotByIndex(c.Get("SEA")),owner)
         if sourceCity then
             local plotID=c.Get("SEA")
@@ -246,15 +267,17 @@ function RN_RoutePreview.Create(c)
         end
         for id,marker in pairs(c.Vertices()) do
             marker.Hit:SetHide(phase==nil or (not sourceCity and R.Mouths(c.Get)[id]~=nil)
-                or not R.KnownVertex(graph,graph.vertices[id],Visibility()))
+                or not R.KnownVertex(graph,graph.vertices[id],visibility))
         end
         for _,sea in pairs(seas) do
             local known=sea.city and adjacentCities[sea.plotID] or false
-            for _,mouth in ipairs(sea.mouths) do
-                if R.KnownVertex(c.Graph(),c.Graph().vertices[mouth],Visibility()) then known=true;break end
+            if phase~=nil then
+                for _,mouth in ipairs(sea.mouths) do
+                    if R.KnownVertex(graph,graph.vertices[mouth],visibility) then known=true;break end
+                end
             end
             local cityOrigin=sourceCity and sea.city and sea.plotID==c.Get("SEA")
-            sea.Anchor:SetHide(not cityOrigin and (phase==nil or not known or not Visibility():IsRevealed(sea.plotID)))
+            sea.Anchor:SetHide(not cityOrigin and (phase==nil or not known or not visibility:IsRevealed(sea.plotID)))
             sea.Hit:SetHide(phase~="RIVER")
         end
         if phase~=nil then SeaPosition() end
